@@ -34,6 +34,17 @@ Start the client and radio together from one terminal:
 
 Add `--channel '#testing'` to load just that channel. The app starts the Python bridge as a child process, waits for the local TCP listener, and releases the radio when you quit. The bridge uses the existing uConsole identity and radio settings and copies unscoped channels into a private local state directory. The launcher defaults to the MeshCore uConsole Python environment at `/opt/venvs/meshcore-uconsole/bin/python`. Set `TERMTASTIC_MC_BRIDGE_PYTHON` if your installation uses a different interpreter. For an already running companion, use `--tcp HOST:PORT`.
 
+## Add a uConsole panel launcher
+
+After installing the AIO bridge files above, install the terminal client and pin its custom icon:
+
+```sh
+install -m 755 ./target/release/termtastic-mc "$HOME/.local/bin/"
+python3 contrib/install-panel-launcher.py
+```
+
+The launcher uses LXTerminal and opens the onboard radio with `--aio`. On Raspberry Pi OS it adds Termtastic MC to wf-panel-pi, next to MeshCore Console when present. Use `--menu-only` to install an application menu entry on another panel, or `--binary /path/to/termtastic-mc` to select a different build. If the current panel has cached its launchers, the change appears on your next desktop login.
+
 ## Porting backlog
 
 See [TODO.md](TODO.md) for features from upstream Termtastic that are still missing or partial. The original Meshtastic implementation remains available in Git history.
