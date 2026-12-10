@@ -1,6 +1,0 @@
-target/
-.git/
-.github/
-*.tar.gz
-*.zip
-*.png

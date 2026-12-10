@@ -1,0 +1,94 @@
+#!/usr/bin/env python3
+"""Start a local MeshCore TCP companion from an existing meshcore-uconsole setup."""
+
+import argparse
+import importlib.machinery
+import importlib.util
+import json
+import os
+from pathlib import Path
+import sqlite3
+import sys
+import tempfile
+
+RADIO_SETTINGS = (
+    "bus_id", "cs_id", "cs_pin", "gpio_chip", "reset_pin", "busy_pin", "irq_pin",
+    "en_pins", "txen_pin", "rxen_pin", "use_gpiod_backend", "use_dio2_rf",
+    "use_dio3_tcxo", "is_waveshare", "frequency", "bandwidth",
+    "spreading_factor", "coding_rate", "tx_power", "preamble_length",
+)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("bridge", type=Path, help="Path to meshterm-spi-bridge")
+    parser.add_argument("--port", type=int, default=5000)
+    parser.add_argument("--channel", action="append", help="Import only this channel, repeatable")
+    args = parser.parse_args()
+    if not 1 <= args.port <= 65535:
+        parser.error("Port must be in the range 1–65535")
+
+    home = Path.home()
+    state = Path(os.environ.get("XDG_STATE_HOME") or home / ".local/state")
+    db_path = state / "meshcore-uconsole/meshcore.db"
+    if not db_path.is_file():
+        parser.error(f"MeshCore uConsole settings database is missing at {db_path}")
+
+    with sqlite3.connect(db_path.as_uri() + "?mode=ro", uri=True) as db:
+        settings = dict(db.execute("SELECT key, value FROM settings"))
+        rows = db.execute(
+            "SELECT name, secret, region_scope FROM channel_secrets ORDER BY name COLLATE NOCASE"
+        ).fetchall()
+
+    def channel_name(name):
+        return name.lstrip("#").casefold()
+
+    requested = {channel_name(name) for name in args.channel or ()}
+    channels = []
+    found = set()
+    for name, secret, region in rows:
+        normalized = channel_name(name)
+        if requested and normalized not in requested:
+            continue
+        found.add(normalized)
+        if region:
+            if normalized in requested:
+                parser.error(f"{name} uses a region scope. Use an already configured TCP companion for it.")
+            print(f"Skipping scoped channel {name!r}", file=sys.stderr)
+            continue
+        try:
+            valid_key = len(bytes.fromhex(secret)) == 16
+        except ValueError:
+            valid_key = False
+        if not valid_key:
+            parser.error(f"Invalid key format for {name!r}")
+        channels.append({"idx": len(channels), "name": name, "secret": secret})
+    if requested - found:
+        parser.error("Some requested channels are missing from the MeshCore uConsole database")
+    if not channels:
+        parser.error("No unscoped channels found. Configure one in MeshCore uConsole first.")
+
+    for key in RADIO_SETTINGS:
+        if key in settings:
+            os.environ.setdefault(f"MESHCORE_{key.upper()}", settings[key])
+    if settings.get("hardware_preset") == "hg-aiov2":
+        os.environ.setdefault("MESHCORE_EN_PINS", "16")
+
+    loader = importlib.machinery.SourceFileLoader("termtastic_spi_bridge", str(args.bridge.resolve()))
+    spec = importlib.util.spec_from_loader(loader.name, loader)
+    bridge = importlib.util.module_from_spec(spec)
+    sys.modules[loader.name] = bridge
+    loader.exec_module(bridge)
+
+    os.umask(0o077)
+    data = (state / "termtastic-mc/bridge").resolve()
+    data.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(mode="w", dir=data, delete=False) as output:
+        json.dump(channels, output)
+    Path(output.name).replace(data / "channels.json")
+    bridge.APP_NAME = str(data)
+    return bridge.run_bridge("127.0.0.1", args.port, settings.get("node_name") or "uConsole")
+
+
+if __name__ == "__main__":
+    sys.exit(main())
