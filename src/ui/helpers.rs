@@ -509,7 +509,7 @@ pub fn last_heard_to_spans(node: &Node, my: bool) -> Vec<Span<'_>> {
 pub fn delivery_state_to_span<'a>(state: Option<&DeliveryState>) -> Span<'a> {
     match state {
         Some(DeliveryState::Sending) => Span::from("sending...").dark_gray(),
-        Some(DeliveryState::AcceptedByCompanion) => Span::from("queued").cyan(),
+        Some(DeliveryState::AcceptedByCompanion) => Span::from("submitted").cyan(),
         Some(DeliveryState::DeliveredToRecipient) => Span::from("delivered").green(),
         Some(DeliveryState::DeliveredToRecipientProven) => Span::from("proven ✔").bold().green(),
         Some(DeliveryState::DeliveryProofFailed) => Span::from("invalid proof ✘").bold().red(),

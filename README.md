@@ -9,7 +9,7 @@ cargo build --locked --release
 ./target/release/termtastic-mc --tcp HOST:PORT
 ```
 
-Run without arguments for `127.0.0.1:5000`. Use `--probe [HOST:PORT]` to check that the companion responds without sending a radio message. Use Tab and Shift+Tab to switch screens, the arrow keys and Enter to open a chat, and Ctrl+C to quit. Inside a chat, Shift+Enter inserts a newline and F5 opens the emoji picker. A message marked `queued` was accepted by the companion. A matching MeshCore receipt marks a direct message delivered.
+Run without arguments for `127.0.0.1:5000`. Use `--probe [HOST:PORT]` to check that the companion responds without sending a radio message. Use Tab and Shift+Tab to switch screens, the arrow keys and Enter to open a chat, and Ctrl+C to quit. Inside a chat, Shift+Enter inserts a newline and F5 opens the emoji picker. A message marked `submitted` was accepted by the companion. Channel broadcasts do not receive per-recipient delivery confirmations. A matching MeshCore receipt can mark a direct message `delivered`.
 
 The Connection screen can save companion endpoints and discover USB serial ports, MeshCore Bluetooth peripherals, and TCP services advertising `_meshcore._tcp`. Pair Bluetooth devices through your desktop first if they require a PIN. Replies and reactions are linked in the local UI and sent as plain quoted text so other MeshCore clients can read them.
 
