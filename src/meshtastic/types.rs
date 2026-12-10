@@ -189,7 +189,6 @@ pub enum MeshtasticEvent {
     RadioStopped,
     ConfigSaved(FormId),
     ConfigSaveFailed(FormId),
-    ChannelsSaved(FormId),
     ChannelsSaveFailed(FormId),
     CannedMessagesLoadFailed,
     CannedMessagesSaveFailed,
@@ -260,7 +259,7 @@ pub enum CommandToMeshtastic {
         user: meshtastic::protobufs::User,
     },
     SaveMeshCoreRadio(crate::meshcore::companion::RadioParameters),
-    SetMeshCoreChannel(crate::meshcore::companion::ChannelEdit),
+    ChangeMeshCoreChannel(crate::meshcore::companion::ChannelChange),
     SaveConfig {
         form_id: FormId,
         config: config::PayloadVariant,

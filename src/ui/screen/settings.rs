@@ -1,9 +1,12 @@
 use tracing_unwrap::OptionExt;
 
+use super::channels::ChannelManager;
+
 use crate::{service::FORMS, ui::prelude::*};
 
 pub struct Settings<'a> {
     settings_list_state: ListState,
+    channel_manager: Option<ChannelManager>,
     form_list_state: ListState,
     active_form_item: Option<&'static FormItem>,
     popup_input_state: Option<PopupInputState<'a>>,
@@ -16,6 +19,7 @@ impl<'a> Settings<'a> {
     pub fn new() -> Self {
         Self {
             settings_list_state: ListState::default(),
+            channel_manager: None,
             form_list_state: ListState::default(),
             active_form_item: None,
             popup_input_state: None,
@@ -164,6 +168,11 @@ impl<'a> Settings<'a> {
 
 impl<'a> Screen for Settings<'a> {
     fn get_hotkeys(&self, state: &State) -> Vec<Hotkey> {
+        if let Some(manager) = &self.channel_manager
+            && matches!(state.connection_state, ConnectionState::Connected)
+        {
+            return manager.hotkeys(state);
+        }
         match &state.settings_form_state {
             SettingsFormState::Inactive => vec![
                 Some(Hotkey::new("↑↓", "scroll")),
@@ -203,6 +212,21 @@ impl<'a> Screen for Settings<'a> {
     }
 
     fn handle_event(&mut self, state: &State, event: &Event) -> UiAction {
+        if !matches!(state.connection_state, ConnectionState::Connected) {
+            self.channel_manager = None;
+        }
+        if let Some(manager) = &mut self.channel_manager {
+            let action = manager.handle_event(state, event);
+            if matches!(action, UiAction::Unhandled)
+                && matches!(event, Event::Key(key) if key.kind == KeyEventKind::Press
+                    && key.code == KeyCode::Esc && key.modifiers.is_empty())
+            {
+                self.channel_manager = None;
+                return UiAction::Consumed;
+            }
+            return action;
+        }
+
         // confirm popup
         if self.is_exit_confirm_visible {
             match event {
@@ -373,10 +397,17 @@ impl<'a> Screen for Settings<'a> {
                 ..
             }) => match (code, &state.settings_form_state) {
                 (KeyCode::Enter | KeyCode::Right, SettingsFormState::Inactive) if modifiers.is_empty() => {
-                    if let Some(index) = self.settings_list_state.selected
-                        && let Some(SettingsItem::Form { id, .. }) = state.settings_menu.get(index)
+                    match self
+                        .settings_list_state
+                        .selected
+                        .and_then(|index| state.settings_menu.get(index))
                     {
-                        return UiAction::SettingsSelectForm(*id);
+                        Some(SettingsItem::ChannelManager { .. }) => {
+                            self.channel_manager = Some(ChannelManager::default());
+                            return UiAction::Consumed;
+                        }
+                        Some(SettingsItem::Form { id, .. }) => return UiAction::SettingsSelectForm(*id),
+                        _ => {}
                     }
                 }
                 (
@@ -454,6 +485,13 @@ impl<'a> Screen for Settings<'a> {
     }
 
     fn render(&mut self, state: &State, frame: &mut Frame, area: Rect, _emit: &impl Fn(UiAction)) {
+        if !matches!(state.connection_state, ConnectionState::Connected) {
+            self.channel_manager = None;
+        }
+        if let Some(manager) = &mut self.channel_manager {
+            manager.render(state, frame, area);
+            return;
+        }
         let h = Layout::horizontal([Constraint::Ratio(2, 6), Constraint::Ratio(4, 6)]).split(area);
 
         self.settings_list_state.fix_selection(state.settings_menu.len());
@@ -606,7 +644,7 @@ impl<'a> Widget for SettingsItemWidget<'a> {
                 }))
                 .render(block_area, buf);
             }
-            SettingsItem::Form { title, .. } => {
+            SettingsItem::Form { title, .. } | SettingsItem::ChannelManager { title } => {
                 Line::from(vec![
                     if self.is_selected && !self.is_highlighted {
                         Span::from("█ ")

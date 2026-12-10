@@ -52,6 +52,10 @@ impl<'a> PopupInputState<'a> {
         self.textarea.set_placeholder_text(placeholder);
     }
 
+    pub fn mask_input(&mut self) {
+        self.textarea.set_mask_char('•');
+    }
+
     pub fn set_error<S: Into<String>>(&mut self, text: S) {
         self.error = Some(text.into());
     }

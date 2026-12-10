@@ -23,6 +23,24 @@ RADIO_SETTINGS = (
 )
 
 
+def install_channel_clear_handler(bridge):
+    wire_persistence = bridge._wire_channel_persistence
+
+    def wire_channels(companion, log):
+        wire_persistence(companion, log)
+        set_channel = companion.set_channel
+
+        def set_or_clear(slot, name, key):
+            # openHop 1.1.3 stores a blank channel unless remove_channel is used.
+            if not name and not any(key):
+                return companion.remove_channel(slot)
+            return set_channel(slot, name, key)
+
+        companion.set_channel = set_or_clear
+
+    bridge._wire_channel_persistence = wire_channels
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("bridge", type=Path, help="Path to meshterm-spi-bridge")
@@ -80,6 +98,7 @@ def main():
     bridge = importlib.util.module_from_spec(spec)
     sys.modules[loader.name] = bridge
     loader.exec_module(bridge)
+    install_channel_clear_handler(bridge)
 
     os.umask(0o077)
     root = (state / "termtastic-mc/bridge").resolve()

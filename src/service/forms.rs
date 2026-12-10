@@ -128,30 +128,6 @@ fn build_forms() -> HashMap<FormId, Vec<FormItem>> {
     );
 
     forms.insert(
-        FormId::RadioChannels,
-        vec![
-            FormItem::new(
-                FormItemKey::Simple("slot"),
-                "Channel slot",
-                Some("Choose a slot to replace. Slot numbers start at zero."),
-                FormItemKind::InputOfUnsignedInt32,
-            ),
-            FormItem::new(
-                FormItemKey::Simple("name"),
-                "Name",
-                Some("Leave the name blank to clear the selected slot."),
-                FormItemKind::InputOfString,
-            ),
-            FormItem::new(
-                FormItemKey::Simple("secret"),
-                "16-byte key (Base64)",
-                None,
-                FormItemKind::MaskedInputOfBase64,
-            ),
-        ],
-    );
-
-    forms.insert(
         FormId::RadioSecurity,
         Vec::from([
             FormItem::new(

@@ -13,6 +13,13 @@ Run without arguments for `127.0.0.1:5000`. Use `--probe [HOST:PORT]` to check t
 
 The Connection screen can save companion endpoints and discover USB serial ports, MeshCore Bluetooth peripherals, and TCP services advertising `_meshcore._tcp`. Pair Bluetooth devices through your desktop first if they require a PIN. Replies and reactions are linked in the local UI and sent as plain quoted text so other MeshCore clients can read them.
 
+## Manage channels
+
+While connected, open **Settings → MeshCore → Channels**. The list shows joined channels by name.
+
+- Press **A** to add a channel. Enter its name, then paste its shared key as 32 hex digits or Base64. For **Public** or a standard **#hashtag** channel, you can leave the key blank. The client finds a free slot.
+- Select a channel and press **Delete** or **L**, then confirm with **Enter** to leave it. Your local chat history stays on the device.
+
 ## uConsole with HackerGadgets AIO V2
 
 The onboard SX1262 runs over SPI. A local MeshCore bridge owns the radio and exposes it to Termtastic MC over TCP. Start with a working [MeshCore uConsole](https://github.com/cwill747/meshcore-uconsole) installation and configure your radio preset and channels there. Close other apps or services using the radio before launching the bridge. The AIO V2 LoRa power-enable line is GPIO16. For board setup, see the [HackerGadgets guide](https://hackergadgets.com/pages/hackergadgets-uconsole-rtl-sdr-lora-gps-rtc-usb-hub-all-in-one-extension-board-setup-guide).

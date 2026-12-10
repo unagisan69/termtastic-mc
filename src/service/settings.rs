@@ -127,6 +127,11 @@ impl SettingsService {
     fn handle_ui_event(&self, event: Result<UiAction, broadcast::error::RecvError>) {
         match event {
             Ok(app_event) => match app_event {
+                UiAction::ChangeMeshCoreChannel(change) => {
+                    let _ = self
+                        .meshtastic_command_tx
+                        .send(CommandToMeshtastic::ChangeMeshCoreChannel(change));
+                }
                 UiAction::SettingsSelectForm(id) => {
                     self.start_config_loading(id);
                 }
@@ -205,15 +210,6 @@ impl SettingsService {
                     let _ = self
                         .state_action_tx
                         .send(StateAction::Toast(Toast::success("setting saved")));
-
-                    self.start_config_loading(form_id);
-                }
-                MeshtasticEvent::ChannelsSaved(form_id) => {
-                    let _ = self.state_action_tx.send(StateAction::ActiveChatUnset);
-
-                    let _ = self
-                        .state_action_tx
-                        .send(StateAction::Toast(Toast::success("channels saved")));
 
                     self.start_config_loading(form_id);
                 }
@@ -317,7 +313,6 @@ impl SettingsService {
                     .as_ref()
                     .ok_or(anyhow::anyhow!("MeshCore radio parameters unavailable"))?,
             )?,
-            FormId::RadioChannels => to_formdata(&crate::meshcore::companion::ChannelEdit::default())?,
             FormId::RadioSecurity => to_formdata(
                 state
                     .device_config
@@ -513,15 +508,6 @@ impl SettingsService {
                     .send(CommandToMeshtastic::SaveMeshCoreRadio(from_formdata::<
                         crate::meshcore::companion::RadioParameters,
                     >(form_data)?));
-            }
-            FormId::RadioChannels => {
-                let _ = self
-                    .meshtastic_command_tx
-                    .send(CommandToMeshtastic::SetMeshCoreChannel(from_formdata::<
-                        crate::meshcore::companion::ChannelEdit,
-                    >(
-                        form_data
-                    )?));
             }
             FormId::RadioSecurity => {
                 let _ = self.meshtastic_command_tx.send(CommandToMeshtastic::SaveConfig {
@@ -734,7 +720,7 @@ pub fn update_settings_menu(state: &mut State) {
         Some(SettingsItem::form("UI", FormId::AppUi)),
         is_connected.then_some(SettingsItem::group("MeshCore")),
         is_connected.then_some(SettingsItem::form("Identity", FormId::DeviceUser)),
-        is_connected.then_some(SettingsItem::form("Edit channel slot", FormId::RadioChannels)),
+        is_connected.then_some(SettingsItem::ChannelManager { title: "Channels" }),
         is_connected.then_some(SettingsItem::form("Advertised position", FormId::DevicePosition)),
         (is_connected && state.meshcore_radio.is_some()).then_some(SettingsItem::form("LoRa", FormId::RadioLora)),
     ]

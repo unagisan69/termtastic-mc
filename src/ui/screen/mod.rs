@@ -1,3 +1,4 @@
+mod channels;
 mod chat;
 mod connection;
 mod dashboard;

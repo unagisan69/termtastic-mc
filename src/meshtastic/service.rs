@@ -625,18 +625,20 @@ impl Session<'_> {
             Command::IgnoreNode { node_num, .. } => Event::NodeIgnoreAccepted(node_num),
             Command::UnignoreNode { node_num, .. } => Event::NodeUnignoreAccepted(node_num),
             Command::ToggleMutedNode { node_num, .. } => Event::NodeToggleMutedAccepted(node_num),
-            Command::SetMeshCoreChannel(channel) => {
-                let result = self
-                    .companion
-                    .set_channel(channel)
-                    .and_then(|()| self.companion.channels());
-                match result.and_then(|channels| self.replace_channels(channels)) {
-                    Ok(()) => Event::ChannelsSaved(crate::types::FormId::RadioChannels),
+            Command::ChangeMeshCoreChannel(change) => {
+                let result = self.companion.change_channel(change).and_then(|(message, channels)| {
+                    self.replace_channels(channels)?;
+                    Ok(message)
+                });
+                let toast = match result {
+                    Ok(message) => crate::types::Toast::success(message),
                     Err(error) => {
                         tracing::warn!(%error, "MeshCore channel update failed");
-                        Event::ChannelsSaveFailed(crate::types::FormId::RadioChannels)
+                        crate::types::Toast::error(format!("{error:#}"))
                     }
-                }
+                };
+                let _ = self.actions.send(StateAction::Toast(toast));
+                return;
             }
             Command::SaveMeshCoreRadio(radio) => match self.companion.set_radio(radio.clone()) {
                 Ok(()) => {

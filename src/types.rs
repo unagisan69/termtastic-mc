@@ -125,6 +125,7 @@ pub enum UiAction {
     },
     NodesSortByNext,
     NodesSortByPrev,
+    ChangeMeshCoreChannel(crate::meshcore::companion::ChannelChange),
     SettingsFormCancel,
     SettingsSubmitFormItem(&'static FormItem, FormValue),
     SettingsResetForm,
@@ -1249,7 +1250,6 @@ impl NodePosition {
 #[derive(Debug, Display, Copy, Clone, PartialEq, Eq, Hash)]
 pub enum FormId {
     RadioLora,
-    RadioChannels,
     RadioSecurity,
     DeviceUser,
     DeviceDevice,
@@ -1323,6 +1323,7 @@ pub enum SettingsFormState {
 pub enum SettingsItem {
     Group { title: &'static str },
     Form { title: &'static str, id: FormId },
+    ChannelManager { title: &'static str },
 }
 
 impl SettingsItem {

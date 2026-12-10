@@ -1,4 +1,5 @@
 use anyhow::{Context, Result, bail, ensure};
+use base64::{Engine as _, engine::general_purpose};
 use sha2::{Digest, Sha256};
 
 use super::transport::Transport;
@@ -48,20 +49,81 @@ pub struct RadioParameters {
     pub coding_rate: u32,
 }
 
-#[derive(Clone, Default, serde::Deserialize, serde::Serialize)]
-pub struct ChannelEdit {
-    pub slot: u32,
-    pub name: String,
-    pub secret: Vec<u8>,
+#[derive(Clone, Debug)]
+pub enum ChannelChange {
+    Add(ChannelJoin),
+    Leave(u32),
 }
 
-impl std::fmt::Debug for ChannelEdit {
+#[derive(Clone)]
+pub struct ChannelJoin {
+    pub name: String,
+    key: [u8; 16],
+}
+
+impl std::fmt::Debug for ChannelJoin {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("ChannelEdit")
-            .field("slot", &self.slot)
+        f.debug_struct("ChannelJoin")
             .field("name", &self.name)
             .finish_non_exhaustive()
     }
+}
+
+impl ChannelJoin {
+    pub fn validate_name(name: &str) -> Result<()> {
+        ensure!(
+            (1..=31).contains(&name.len()) && !name.chars().any(char::is_control),
+            "Enter a channel name of 1–31 UTF-8 bytes"
+        );
+        Ok(())
+    }
+
+    pub fn from_input(name: String, input: &str) -> Result<Self> {
+        Self::validate_name(&name)?;
+        let input = input.trim();
+        let key = if input.is_empty() && name.eq_ignore_ascii_case("Public") {
+            // The interoperable MeshCore default Public channel key.
+            [
+                0x8b, 0x33, 0x87, 0xe9, 0xc5, 0xcd, 0xea, 0x6a, 0xc9, 0xe5, 0xed, 0xba, 0xa1, 0x15, 0xcd, 0x72,
+            ]
+        } else if input.is_empty() && name.starts_with('#') && name.len() > 1 {
+            let digest = Sha256::digest(name.as_bytes());
+            digest[..16].try_into()?
+        } else if input.is_empty() {
+            bail!("Enter the shared channel key");
+        } else {
+            parse_channel_key(input)?
+        };
+        Ok(Self { name, key })
+    }
+}
+
+fn parse_channel_key(input: &str) -> Result<[u8; 16]> {
+    let hex = input
+        .strip_prefix("0x")
+        .or_else(|| input.strip_prefix("0X"))
+        .unwrap_or(input);
+    if hex.len() == 32 && hex.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        let mut key = [0; 16];
+        for (index, byte) in key.iter_mut().enumerate() {
+            *byte = u8::from_str_radix(&hex[index * 2..index * 2 + 2], 16)?;
+        }
+        return Ok(key);
+    }
+
+    for engine in [
+        general_purpose::STANDARD,
+        general_purpose::STANDARD_NO_PAD,
+        general_purpose::URL_SAFE,
+        general_purpose::URL_SAFE_NO_PAD,
+    ] {
+        if let Ok(decoded) = engine.decode(input)
+            && let Ok(key) = decoded.try_into()
+        {
+            return Ok(key);
+        }
+    }
+    bail!("Use a 32-digit hex or 16-byte Base64 key")
 }
 
 pub struct Companion {
@@ -123,16 +185,18 @@ impl Companion {
         for index in 0..self.max_channels {
             let response = self.request(&[0x1f, index], &[0x12, 0x01])?;
             if response[0] == 0x01 {
+                // Older companions return a bare error for an empty slot.
+                ensure!(
+                    response.get(1).is_none_or(|code| *code == 2),
+                    "Companion could not read channel slot {index}"
+                );
                 continue;
             }
             ensure!(response.get(1) == Some(&index), "Companion returned the wrong channel");
             let name = clean_text(response.get(2..34).context("Truncated channel info")?);
             if !name.is_empty() {
-                let mut identity = Sha256::new();
-                identity.update(name.as_bytes());
-                identity.update(response.get(34..50).context("Truncated channel key")?);
-                let digest = identity.finalize();
-                let id = u32::from_le_bytes(digest[..4].try_into()?);
+                let key = response.get(34..50).context("Truncated channel key")?;
+                let id = channel_id(&name, key);
                 channels.push(Channel { slot: index, name, id });
             }
         }
@@ -157,28 +221,53 @@ impl Companion {
         self.response(expected)
     }
 
-    pub fn set_channel(&mut self, channel: ChannelEdit) -> Result<()> {
-        ensure!(
-            channel.slot < u32::from(self.max_channels),
-            "Channel slot is beyond the companion limit"
-        );
-        ensure!(
-            channel.name.len() <= 31 && !channel.name.chars().any(char::is_control),
-            "Invalid channel name"
-        );
-        ensure!(
-            channel.name.is_empty() || channel.secret.len() == 16,
-            "A channel needs a 16-byte key"
-        );
+    pub fn change_channel(&mut self, change: ChannelChange) -> Result<(String, Vec<Channel>)> {
+        let channels = self.channels()?;
+        let (slot, name, key, status) = match change {
+            ChannelChange::Add(channel) => {
+                ensure!(
+                    !channels
+                        .iter()
+                        .any(|current| current.name.eq_ignore_ascii_case(&channel.name)),
+                    "A channel named {} is already joined",
+                    channel.name
+                );
+                let slot = (0..self.max_channels)
+                    .find(|slot| !channels.iter().any(|channel| channel.slot == *slot))
+                    .context("Your companion has no free channel slots")?;
+                let status = format!("Joined {}", channel.name);
+                (slot, channel.name, channel.key, status)
+            }
+            ChannelChange::Leave(id) => {
+                let mut matches = channels.iter().filter(|channel| channel.id == id);
+                let channel = matches.next().context("That channel is no longer joined")?;
+                ensure!(
+                    matches.next().is_none(),
+                    "The companion returned ambiguous channel identities"
+                );
+                (channel.slot, String::new(), [0; 16], format!("Left {}", channel.name))
+            }
+        };
         let mut command = [0; 50];
         command[0] = 0x20;
-        command[1] = u8::try_from(channel.slot)?;
-        command[2..2 + channel.name.len()].copy_from_slice(channel.name.as_bytes());
-        if !channel.name.is_empty() {
-            command[34..50].copy_from_slice(&channel.secret);
+        command[1] = slot;
+        command[2..2 + name.len()].copy_from_slice(name.as_bytes());
+        command[34..50].copy_from_slice(&key);
+        self.request(&command, &[0x00])
+            .context("The companion could not update the channel")?;
+        let channels = self
+            .channels()
+            .context("Change accepted but the channel list could not be refreshed")?;
+        let reported = channels.iter().find(|channel| channel.slot == slot);
+        if name.is_empty() {
+            ensure!(reported.is_none(), "The companion did not clear that channel");
+        } else {
+            ensure!(
+                reported.is_some_and(|channel| channel.id == channel_id(&name, &key)),
+                "The companion did not report the new channel with the selected key"
+            );
         }
-        self.request(&command, &[0x00])?;
-        Ok(())
+        Ok((status, channels))
     }
 
     pub fn set_radio(&mut self, radio: RadioParameters) -> Result<()> {
@@ -259,6 +348,14 @@ impl Companion {
     }
 }
 
+fn channel_id(name: &str, key: &[u8]) -> u32 {
+    let mut identity = Sha256::new();
+    identity.update(name.as_bytes());
+    identity.update(key);
+    let digest = identity.finalize();
+    u32::from_le_bytes([digest[0], digest[1], digest[2], digest[3]])
+}
+
 fn clean_text(bytes: &[u8]) -> String {
     let text = bytes.split(|byte| *byte == 0).next().unwrap_or_default();
     String::from_utf8_lossy(text)
@@ -320,6 +417,30 @@ fn parse_message(frame: &[u8]) -> Result<Message> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn accepts_both_shared_key_formats() {
+        let hex = ChannelJoin::from_input("Shared".into(), "000102030405060708090a0b0c0d0e0f").unwrap();
+        let base64 = ChannelJoin::from_input("Shared".into(), "AAECAwQFBgcICQoLDA0ODw==").unwrap();
+        assert_eq!(hex.key, base64.key);
+        assert!(ChannelJoin::from_input("Shared".into(), "AAECAw==").is_err());
+        assert!(ChannelJoin::from_input("Shared".into(), "").is_err());
+    }
+
+    #[test]
+    fn derives_meshcore_hashtag_and_public_keys() {
+        let hashtag = ChannelJoin::from_input("#test".into(), "").unwrap();
+        assert_eq!(
+            hashtag.key,
+            parse_channel_key("9cd8fcf22a47333b591d96a2b848b73f").unwrap()
+        );
+        let public = ChannelJoin::from_input("Public".into(), "").unwrap();
+        assert_eq!(
+            public.key,
+            parse_channel_key("8b3387e9c5cdea6ac9e5edbaa115cd72").unwrap()
+        );
+        assert!(ChannelJoin::from_input("#test".into(), "invalid").is_err());
+    }
 
     #[test]
     fn decodes_v3_channel_and_legacy_direct_messages() {
