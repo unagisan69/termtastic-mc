@@ -2,6 +2,12 @@
 
 A keyboard-driven MeshCore client using [the original Termtastic interface](https://github.com/acelot/termtastic) and a MeshCore companion backend. The upstream Chat, Nodes, Dashboard, Settings, Connection, Packets, and Logs screens are available. Messages, unread state, contacts, and path history are stored locally in SQLite.
 
+## Screenshots
+
+These screens use fictional channels and messages.
+
+![Termtastic MC chat showing a conversation in the field-notes hashtag channel](docs/screenshots/chat.png)
+
 ## Build and run
 
 ```sh
@@ -17,8 +23,13 @@ The Connection screen can save companion endpoints and discover USB serial ports
 
 While connected, open **Settings → MeshCore → Channels**. The list shows joined channels by name.
 
-- Press **A** to add a channel. Enter its name, then paste its shared key as 32 hex digits or Base64. For **Public** or a standard **#hashtag** channel, you can leave the key blank. The client finds a free slot.
+- Press **A** to join a hashtag channel. Enter its name, with or without the leading **#**, and press **Enter**. Enter **Public** to join the default public channel. The app derives the key and picks a free slot.
+- Press **K** to join a channel that uses a shared key. Enter the name, then paste the 32-digit hex or Base64 key.
 - Select a channel and press **Delete** or **L**, then confirm with **Enter** to leave it. Your local chat history stays on the device.
+
+![The channel manager listing joined channels by name](docs/screenshots/channels.png)
+
+![Joining a hashtag channel by entering its name](docs/screenshots/join-hashtag.png)
 
 ## uConsole with HackerGadgets AIO V2
 

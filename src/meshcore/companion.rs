@@ -78,6 +78,19 @@ impl ChannelJoin {
         Ok(())
     }
 
+    pub fn public_or_hashtag(name: &str) -> Result<Self> {
+        let name = name.trim();
+        ensure!(!name.is_empty() && name != "#", "Enter a hashtag channel name");
+        let name = if name.eq_ignore_ascii_case("Public") {
+            "Public".to_owned()
+        } else if name.starts_with('#') {
+            name.to_owned()
+        } else {
+            format!("#{name}")
+        };
+        Self::from_input(name, "")
+    }
+
     pub fn from_input(name: String, input: &str) -> Result<Self> {
         Self::validate_name(&name)?;
         let input = input.trim();
@@ -228,7 +241,12 @@ impl Companion {
                 ensure!(
                     !channels
                         .iter()
-                        .any(|current| current.name.eq_ignore_ascii_case(&channel.name)),
+                        .any(|current| current.name.eq_ignore_ascii_case(&channel.name)
+                            || (current
+                                .name
+                                .trim_start_matches('#')
+                                .eq_ignore_ascii_case(channel.name.trim_start_matches('#'))
+                                && current.id == channel_id(&current.name, &channel.key))),
                     "A channel named {} is already joined",
                     channel.name
                 );
@@ -425,6 +443,16 @@ mod tests {
         assert_eq!(hex.key, base64.key);
         assert!(ChannelJoin::from_input("Shared".into(), "AAECAw==").is_err());
         assert!(ChannelJoin::from_input("Shared".into(), "").is_err());
+    }
+
+    #[test]
+    fn ordinary_names_work_in_the_hashtag_join_flow() {
+        let bare = ChannelJoin::public_or_hashtag(" test ").unwrap();
+        let tagged = ChannelJoin::public_or_hashtag("#test").unwrap();
+        assert_eq!(bare.name, "#test");
+        assert_eq!(bare.key, tagged.key);
+        assert_eq!(ChannelJoin::public_or_hashtag("public").unwrap().name, "Public");
+        assert!(ChannelJoin::public_or_hashtag("#").is_err());
     }
 
     #[test]

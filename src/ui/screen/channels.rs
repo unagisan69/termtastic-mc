@@ -10,7 +10,10 @@ pub(super) struct ChannelManager {
 }
 
 enum Dialog {
-    Name(PopupInputState<'static>),
+    Name {
+        with_key: bool,
+        input: PopupInputState<'static>,
+    },
     Key {
         name: String,
         input: PopupInputState<'static>,
@@ -24,11 +27,18 @@ enum Dialog {
 impl ChannelManager {
     pub(super) fn hotkeys(&self, state: &State) -> Vec<Hotkey> {
         match self.dialog {
-            Some(Dialog::Name(_)) => vec![Hotkey::new("enter", "next"), Hotkey::new("esc", "cancel")],
+            Some(Dialog::Name { with_key, .. }) => vec![
+                Hotkey::new("enter", if with_key { "next" } else { "join channel" }),
+                Hotkey::new("esc", "cancel"),
+            ],
             Some(Dialog::Key { .. }) => vec![Hotkey::new("enter", "add channel"), Hotkey::new("esc", "cancel")],
             Some(Dialog::Leave { .. }) => vec![Hotkey::new("enter", "leave channel"), Hotkey::new("esc", "cancel")],
             None => {
-                let mut hotkeys = vec![Hotkey::new("a", "add"), Hotkey::new("esc", "settings")];
+                let mut hotkeys = vec![
+                    Hotkey::new("a", "join hashtag"),
+                    Hotkey::new("k", "join with key"),
+                    Hotkey::new("esc", "settings"),
+                ];
                 if state.channels.values().any(|channel| channel.is_enabled) {
                     hotkeys.insert(0, Hotkey::new("↑↓", "select"));
                     hotkeys.insert(2, Hotkey::new("delete", "leave"));
@@ -48,24 +58,30 @@ impl ChannelManager {
             return UiAction::Consumed;
         }
         match &mut self.dialog {
-            Some(Dialog::Name(input)) => {
+            Some(Dialog::Name { with_key, input }) => {
                 if pressed == Some(KeyCode::Enter) {
                     let name = input.get_value().trim().to_owned();
-                    match ChannelJoin::validate_name(&name) {
-                        Ok(()) => {
-                            let mut input = PopupInputState::new(
-                                Some("Channel key"),
-                                Some(if name.eq_ignore_ascii_case("Public") || name.starts_with('#') {
-                                    "Hex or Base64, or blank for the default key"
-                                } else {
-                                    "Paste the shared hex or Base64 key"
-                                }),
-                                "",
-                            );
-                            input.mask_input();
-                            self.dialog = Some(Dialog::Key { name, input });
+                    if !*with_key {
+                        match ChannelJoin::public_or_hashtag(&name) {
+                            Ok(channel) => {
+                                self.dialog = None;
+                                return UiAction::ChangeMeshCoreChannel(ChannelChange::Add(channel));
+                            }
+                            Err(error) => input.set_error(error.to_string()),
                         }
-                        Err(error) => input.set_error(error.to_string()),
+                    } else {
+                        match ChannelJoin::validate_name(&name) {
+                            Ok(()) => {
+                                let mut input = PopupInputState::new(
+                                    Some("Channel key"),
+                                    Some("Paste the shared hex or Base64 key"),
+                                    "",
+                                );
+                                input.mask_input();
+                                self.dialog = Some(Dialog::Key { name, input });
+                            }
+                            Err(error) => input.set_error(error.to_string()),
+                        }
                     }
                 } else {
                     let _ = input.handle_event(event.clone());
@@ -74,7 +90,12 @@ impl ChannelManager {
             }
             Some(Dialog::Key { name, input }) => {
                 if pressed == Some(KeyCode::Enter) {
-                    match ChannelJoin::from_input(name.clone(), &input.get_value()) {
+                    let key = input.get_value();
+                    if key.trim().is_empty() {
+                        input.set_error("Enter the shared channel key");
+                        return UiAction::Consumed;
+                    }
+                    match ChannelJoin::from_input(name.clone(), &key) {
                         Ok(channel) => {
                             self.dialog = None;
                             return UiAction::ChangeMeshCoreChannel(ChannelChange::Add(channel));
@@ -102,12 +123,17 @@ impl ChannelManager {
             return UiAction::Consumed;
         }
         match pressed {
-            Some(KeyCode::Char('a')) => {
-                self.dialog = Some(Dialog::Name(PopupInputState::new(
-                    Some("Add channel"),
-                    Some("Channel name"),
-                    "",
-                )));
+            Some(KeyCode::Char('a' | 'k')) => {
+                let with_key = pressed == Some(KeyCode::Char('k'));
+                let (title, hint) = if with_key {
+                    ("Join with a shared key", "Channel name")
+                } else {
+                    ("Join hashtag channel", "Name, for example #local")
+                };
+                self.dialog = Some(Dialog::Name {
+                    with_key,
+                    input: PopupInputState::new(Some(title), Some(hint), ""),
+                });
                 UiAction::Consumed
             }
             Some(KeyCode::Delete | KeyCode::Char('l')) => {
@@ -132,7 +158,10 @@ impl ChannelManager {
         let inner = block.inner(area);
         frame.render_widget(block, area);
         if channels.is_empty() {
-            frame.render_widget(Paragraph::new("No channels joined. Press a to add one."), inner);
+            frame.render_widget(
+                Paragraph::new("No channels joined. Press a to join a hashtag channel."),
+                inner,
+            );
         } else {
             let items = ListBuilder::new(|context| {
                 let channel = channels[context.index];
@@ -149,7 +178,7 @@ impl ChannelManager {
                 .render(inner, frame.buffer_mut(), &mut self.selection);
         }
         match &mut self.dialog {
-            Some(Dialog::Name(input) | Dialog::Key { input, .. }) => {
+            Some(Dialog::Name { input, .. } | Dialog::Key { input, .. }) => {
                 frame.render_stateful_widget(PopupInputWidget::new(60), area, input);
             }
             Some(Dialog::Leave { name, .. }) => {
