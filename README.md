@@ -45,7 +45,7 @@ install -m 755 ./target/release/termtastic-mc "$HOME/.local/bin/"
 python3 contrib/install-panel-launcher.py
 ```
 
-The launcher uses LXTerminal and opens the onboard radio with `--aio`. On Raspberry Pi OS it adds Termtastic MC to wf-panel-pi, next to MeshCore Console when present. Use `--menu-only` to install an application menu entry on another panel, or `--binary /path/to/termtastic-mc` to select a different build. If the current panel has cached its launchers, the change appears on your next desktop login.
+The launcher uses LXTerminal and opens the onboard radio with `--aio`. On Raspberry Pi OS it adds Termtastic MC to wf-panel-pi, next to MeshCore Console when present. Use `--menu-only` to install an application menu entry on another panel, or `--binary /path/to/termtastic-mc` to select a different build. On Labwc the installer adds a Termtastic MC fullscreen window rule. Run `labwc --reconfigure` from the desktop session to apply the rule immediately. If the panel has cached its launchers, the change appears on your next desktop login.
 
 ## Porting backlog
 

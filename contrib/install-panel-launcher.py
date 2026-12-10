@@ -9,8 +9,13 @@ import re
 import shutil
 import stat
 import tempfile
+from xml.etree import ElementTree
 
 APP_ID = "termtastic-mc"
+LABWC_RULE = (
+    '<windowRule identifier="lxterminal" title="*termtastic?mc*">'
+    '<action name="ToggleFullscreen" /></windowRule>'
+)
 
 
 def update_panel(path):
@@ -35,6 +40,37 @@ def update_panel(path):
         start = panel.start(1)
         updated = original[:start] + launchers + "\n" + original[start:]
 
+    save_config(path, template, updated)
+
+
+def update_labwc(path):
+    template = path if path.exists() else Path("/etc/xdg/labwc/rc.xml")
+    original = template.read_text()
+    root = ElementTree.fromstring(original)
+    rules = root.find("{*}windowRules")
+    if rules is not None and any(
+        rule.get("identifier") == "lxterminal"
+        and rule.get("title") == "*termtastic?mc*"
+        and any(action.get("name") in ("ToggleFullscreen", "SetFullscreen")
+                for action in rule.findall("{*}action"))
+        for rule in rules.findall("{*}windowRule")
+    ):
+        return
+
+    if rules is None:
+        closing = re.search(r"</(?:[\w.-]+:)?openbox_config\s*>", original)
+        rule = f"<windowRules>{LABWC_RULE}</windowRules>"
+    else:
+        closing = re.search(r"</(?:[\w.-]+:)?windowRules\s*>", original)
+        rule = LABWC_RULE
+    if closing is None:
+        raise ValueError(f"Could not locate the Labwc window rules in {template}")
+    updated = original[:closing.start()] + "\n" + rule + "\n" + original[closing.start():]
+    ElementTree.fromstring(updated)
+    save_config(path, template, updated)
+
+
+def save_config(path, template, updated):
     path.parent.mkdir(parents=True, exist_ok=True)
     if path.exists():
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")
@@ -71,7 +107,7 @@ def main():
     icon = data / f"icons/hicolor/scalable/apps/{APP_ID}.svg"
     entry = data / f"applications/{APP_ID}.desktop"
     # LXTerminal accepts the executable and its arguments after -e.
-    command = f"{quote_exec(terminal)} --title={quote_exec('Termtastic MC')} -e {quote_exec(str(binary))} --aio"
+    command = f"{quote_exec(terminal)} --no-remote --title={quote_exec('Termtastic MC')} -e {quote_exec(str(binary))} --aio"
     for path in (icon, entry):
         path.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(Path(__file__).parent / "icons" / icon.name, icon)
@@ -91,9 +127,13 @@ def main():
         return
     try:
         update_panel(config / "wf-panel-pi/wf-panel-pi.ini")
-    except (OSError, ValueError) as error:
+        if shutil.which("labwc"):
+            update_labwc(config / "labwc/rc.xml")
+    except (OSError, ValueError, ElementTree.ParseError) as error:
         parser.exit(1, f"Installed the menu entry but could not pin it: {error}\n")
     print("Installed Termtastic MC in the menu and pinned it to wf-panel-pi.")
+    if shutil.which("labwc"):
+        print("Run labwc --reconfigure in the desktop session to activate the fullscreen rule.")
 
 
 if __name__ == "__main__":

@@ -439,18 +439,20 @@ pub fn hops_to_spans<'a>(provider: &impl HopsSnrRssiAware, my: bool) -> Vec<Span
             Span::from("/").dim(),
             Span::from(format!("{}dbm", rssi)).fg(rssi.rssi_to_color()),
         ],
-        (Some(h), _) => (1..=7)
-            .map(|i| match (h, i <= h) {
-                (1..=3, true) => Span::from("❱").green(),
-                (1..=3, false) => Span::from("❱").green().dim(),
-                (4..=5, true) => Span::from("❱").yellow(),
-                (4..=5, false) => Span::from("❱").yellow().dim(),
-                (6..=7, true) => Span::from("❱").red(),
-                (6..=7, false) => Span::from("❱").red().dim(),
-                _ => unreachable!(),
-            })
-            .chain([Span::from(" "), Span::from(h.to_string()).dim()])
-            .collect(),
+        (Some(h), _) => {
+            let color = match h {
+                1..=3 => Color::Green,
+                4..=5 => Color::Yellow,
+                _ => Color::Red,
+            };
+            (1..=7)
+                .map(|i| {
+                    let span = Span::from("❱").fg(color);
+                    if i <= h { span } else { span.dim() }
+                })
+                .chain([Span::from(" "), Span::from(h.to_string()).dim()])
+                .collect()
+        }
         _ => vec![Span::from("unknown").dark_gray()],
     }
 }
@@ -636,6 +638,25 @@ pub fn dim_area(area: &mut Rect, buf: &mut Buffer) {
             if let Some(cell) = buf.cell_mut((x, y)) {
                 cell.modifier.insert(Modifier::DIM);
             }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn renders_meshcore_paths_longer_than_the_hop_meter() {
+        for hops in [7, 8, 14, 63] {
+            let node = Node {
+                hops: Some(hops),
+                ..crate::types::UNKNOWN_NODE.clone()
+            };
+            let spans = hops_to_spans(&node, false);
+            assert_eq!(spans.len(), 9);
+            assert_eq!(spans[8].content, hops.to_string());
+            assert!(spans[..7].iter().all(|span| span.style.fg == Some(Color::Red)));
         }
     }
 }
