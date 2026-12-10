@@ -217,8 +217,14 @@ impl<'a> Screen for Messenger<'a> {
             };
         }
 
-        let list_state = self.list_states.get_mut(active_chat).expect("should exists");
-        let ChatState { ids: messages_ids, .. } = state.chats.get(active_chat).expect("chat state should exists");
+        let Some(chat_state) = state.chats.get(active_chat) else {
+            return UiAction::ChatQuit;
+        };
+        let messages_ids = &chat_state.ids;
+        let list_state = self
+            .list_states
+            .entry(*active_chat)
+            .or_insert_with(|| chat_list_state(chat_state));
 
         // list events
         if input_widget.is_empty() && list_state.handle_navigation_events(event, Some(messages_ids.len())) {
@@ -358,15 +364,10 @@ impl<'a> Screen for Messenger<'a> {
         let is_any_popup_visible =
             state.nodeinfo_key.is_some() || self.is_emoji_selector_visible || self.message_info.is_some();
 
-        let list_state = self.list_states.entry(*active_chat).or_insert_with(|| {
-            let mut list_state = ListState::default();
-
-            if !chat_state.position.selected_id.is_nil() {
-                list_state.select(chat_state.ids.get_index_of(&chat_state.position.selected_id));
-            }
-
-            list_state
-        });
+        let list_state = self
+            .list_states
+            .entry(*active_chat)
+            .or_insert_with(|| chat_list_state(chat_state));
 
         let input_widget = self
             .input_widgets
@@ -565,10 +566,42 @@ impl Widget for MessageItem<'_> {
     }
 }
 
+fn chat_list_state(chat: &ChatState) -> ListState {
+    let mut list = ListState::default();
+    list.select(chat.ids.get_index_of(&chat.position.selected_id));
+    list
+}
+
 fn new_input_widget() -> TextArea<'static> {
     let mut input = TextArea::default();
     input.set_placeholder_text("type message...");
     input.set_cursor_line_style(Style::default());
 
     input
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn input_can_arrive_before_the_first_chat_render() {
+        let chat = Chat::Channel(7);
+        let mut state = State {
+            active_chat: Some(chat),
+            ..Default::default()
+        };
+        let message_id = Uuid::now_v7();
+        state.chats.insert(chat, ChatState::new([message_id]));
+        let mut messenger = Messenger::new();
+
+        assert!(matches!(
+            messenger.handle_event(&state, &Event::FocusGained),
+            UiAction::Consumed
+        ));
+        assert!(matches!(
+            messenger.handle_event(&state, &Event::Key(KeyEvent::new(KeyCode::Home, KeyModifiers::NONE))),
+            UiAction::ChatSelectMessage(selected_chat, id) if selected_chat == chat && id == message_id
+        ));
+    }
 }

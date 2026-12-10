@@ -124,6 +124,7 @@ fn setup_terminal(supports_keyboard_enhancement: bool) -> io::Result<Terminal<Cr
     let original_hook = take_hook();
 
     set_hook(Box::new(move |panic_info| {
+        tracing::error!(location = ?panic_info.location(), message = %panic_info.payload_as_str().unwrap_or("non-string panic"), "Terminal UI panicked");
         let _ = restore_terminal(supports_keyboard_enhancement);
         original_hook(panic_info);
     }));
