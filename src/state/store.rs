@@ -1357,7 +1357,7 @@ impl Store {
     }
 }
 
-fn node_init(node: Node, state: &mut State) -> bool {
+fn node_init(mut node: Node, state: &mut State) -> bool {
     match state.nodes.entry(node.key) {
         Entry::Vacant(entry) => {
             entry.insert(node);
@@ -1368,7 +1368,11 @@ fn node_init(node: Node, state: &mut State) -> bool {
             true
         }
         Entry::Occupied(mut entry) => {
-            if node.user.is_some() && node.last_heard > entry.get().last_heard {
+            if node.user.is_some() && (entry.get().user.is_none() || node.last_heard >= entry.get().last_heard) {
+                // These preferences belong to the local client, not the MeshCore advert.
+                node.is_favorite = entry.get().is_favorite;
+                node.is_ignored = entry.get().is_ignored;
+                node.is_muted = entry.get().is_muted;
                 entry.insert(node);
 
                 update_nodes_view(state);
