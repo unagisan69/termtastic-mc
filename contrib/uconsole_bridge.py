@@ -3,6 +3,7 @@
 
 import argparse
 import fcntl
+import hashlib
 import importlib.machinery
 import importlib.util
 import json
@@ -67,10 +68,6 @@ def main():
         if not valid_key:
             parser.error(f"Invalid key format for {name!r}")
         channels.append({"idx": len(channels), "name": name, "secret": secret})
-    if requested - found:
-        parser.error("Some requested channels are missing from the MeshCore uConsole database")
-    if not channels:
-        parser.error("No unscoped channels found. Configure one in MeshCore uConsole first.")
 
     for key in RADIO_SETTINGS:
         if key in settings:
@@ -85,16 +82,24 @@ def main():
     loader.exec_module(bridge)
 
     os.umask(0o077)
-    data = (state / "termtastic-mc/bridge").resolve()
+    root = (state / "termtastic-mc/bridge").resolve()
+    profile = hashlib.sha256(json.dumps(sorted(requested)).encode()).hexdigest()[:16] if requested else "default"
+    data = root / profile
     data.mkdir(mode=0o700, parents=True, exist_ok=True)
-    with (data / "radio.lock").open("a") as lock:
+    with (root / "radio.lock").open("a") as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             parser.error("A Termtastic MC bridge is already running")
-        with tempfile.NamedTemporaryFile(mode="w", dir=data, delete=False) as output:
-            json.dump(channels, output)
-        Path(output.name).replace(data / "channels.json")
+        channel_file = data / "channels.json"
+        if not channel_file.exists():
+            if requested - found:
+                parser.error("Some requested channels are missing from the MeshCore uConsole database")
+            if not channels:
+                parser.error("No unscoped channels found. Configure one in MeshCore uConsole first.")
+            with tempfile.NamedTemporaryFile(mode="w", dir=data, delete=False) as output:
+                json.dump(channels, output)
+            Path(output.name).replace(channel_file)
         bridge.APP_NAME = str(data)
         if args.managed:
             def stop_when_client_exits():

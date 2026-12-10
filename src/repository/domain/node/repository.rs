@@ -1,0 +1,104 @@
+use super::Node;
+use crate::repository::{Repository, RepositoryError};
+use serde_rusqlite::{from_rows, to_params_named};
+
+impl Repository {
+    pub async fn node_find_all(&self) -> Result<Vec<Node>, RepositoryError> {
+        let result: Vec<Node> = self
+            .conn
+            .call(|conn| -> Result<_, RepositoryError> {
+                let mut statement = conn.prepare("SELECT * FROM nodes")?;
+                let result: Result<_, _> = from_rows::<Node>(statement.query([])?).collect();
+
+                result.map_err(Into::into)
+            })
+            .await?;
+
+        Ok(result)
+    }
+
+    pub async fn node_upsert(&self, node: Node) -> Result<(), RepositoryError> {
+        self.conn
+            .call(move |conn| -> Result<_, RepositoryError> {
+                let mut statement = conn.prepare(
+                    r#"
+                    INSERT INTO nodes (
+                        key,
+                        hops,
+                        last_heard,
+                        snr,
+                        rssi,
+                        is_favorite,
+                        is_ignored,
+                        is_muted,
+                        has_user,
+                        user_id,
+                        user_short_name,
+                        user_long_name,
+                        user_role,
+                        user_hw_model,
+                        user_public_key,
+                        user_is_licensed,
+                        user_is_unmessagable
+                    )
+                    VALUES (
+                        :key,
+                        :hops,
+                        :last_heard,
+                        :snr,
+                        :rssi,
+                        :is_favorite,
+                        :is_ignored,
+                        :is_muted,
+                        :has_user,
+                        :user_id,
+                        :user_short_name,
+                        :user_long_name,
+                        :user_role,
+                        :user_hw_model,
+                        :user_public_key,
+                        :user_is_licensed,
+                        :user_is_unmessagable
+                    )
+                    ON CONFLICT(key) DO UPDATE SET
+                        hops = excluded.hops,
+                        last_heard = excluded.last_heard,
+                        snr = excluded.snr,
+                        rssi = excluded.rssi,
+                        is_favorite = excluded.is_favorite,
+                        is_ignored = excluded.is_ignored,
+                        is_muted = excluded.is_muted,
+                        has_user = excluded.has_user,
+                        user_id = excluded.user_id,
+                        user_short_name = excluded.user_short_name,
+                        user_long_name = excluded.user_long_name,
+                        user_role = excluded.user_role,
+                        user_hw_model = excluded.user_hw_model,
+                        user_public_key = excluded.user_public_key,
+                        user_is_licensed = excluded.user_is_licensed,
+                        user_is_unmessagable = excluded.user_is_unmessagable
+                    WHERE excluded.last_heard >= last_heard
+                    "#,
+                )?;
+
+                statement
+                    .execute(to_params_named(&node)?.to_slice().as_slice())
+                    .map_err(|e| e.into())
+            })
+            .await?;
+
+        Ok(())
+    }
+
+    pub async fn node_remove(&self, key: u32) -> Result<(), RepositoryError> {
+        self.conn
+            .call(move |conn| -> Result<_, RepositoryError> {
+                conn.execute("DELETE FROM nodes WHERE key = ?1", [key])?;
+
+                Ok(())
+            })
+            .await?;
+
+        Ok(())
+    }
+}

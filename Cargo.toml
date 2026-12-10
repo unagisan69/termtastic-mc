@@ -1,22 +1,94 @@
 [package]
 name = "termtastic-mc"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2024"
-rust-version = "1.88"
-build = false
-description = "A keyboard-driven MeshCore terminal client"
-license = "GPL-3.0-only"
+rust-version = "1.95.0"
+authors = ["acelot <provaleriy@gmail.com>"]
+description = "MeshCore terminal client"
+publish = false
+license-file = "LICENSE"
 repository = "https://github.com/unagisan69/termtastic-mc"
+readme = "README.md"
+keywords = ["console", "tui", "meshcore", "lora"]
+build = false
 
 [[bin]]
 name = "termtastic-mc"
-path = "src/meshcore/main.rs"
-
-[dependencies]
-anyhow = "1"
-crossterm = "0.28"
-ratatui = "0.29"
-textwrap = "0.16"
+path = "src/main.rs"
 
 [profile.release]
+opt-level = "z"
+lto = true
 strip = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+libdbus-sys = { version = "0.2", features = ["vendored"] }
+
+[lints.clippy]
+single_match = "allow"
+
+[dependencies]
+ansi-to-tui = { version = "9.0" }
+anyhow = { version = "1.0" }
+arboard = { version = "3.7", features = ["wayland-data-control"] }
+base64 = { version = "0.23" }
+btleplug = { version = "0.13.5", features = ["serde"] }
+confy = { version = "2.0", default-features = false, features = ["ron_conf"] }
+crossterm = { version = "0.29.0", features = ["event-stream"] }
+emojis = { version = "0.9.1" }
+etcetera = { version = "0.11.0" }
+futures = { version = "0.3.34" }
+hostaddr = { version = "1.1", features = ["serde"] }
+image = { version = "0.25", default-features = false }
+itertools = { version = "0.15.0" }
+jiff = { version = "0.2.46", features = ["serde"] }
+mcoimg-rs = { version = "0.2.0" }
+mdns-sd = { version = "0.22.1" }
+meshtastic = { git = "https://github.com/acelot/rust-meshtastic.git", rev = "0b51541", features = [
+    "bluetooth-le",
+] }
+nameof = { version = "1.3" }
+ordermap = { version = "1.2", features = ["serde"] }
+paste = { version = "1.0" }
+rand = "0.10.4"
+ratatui = { version = "0.30.2", features = ["unstable-rendered-line-info"] }
+ratatui-image = { version = "13.0.0-rc.0", default-features = false, features = [
+    "image-defaults",
+    "crossterm",
+] }
+ratatui-textarea = { version = "0.9.5" }
+regex = { version = "1.13" }
+reqwest = { version = "0.12", default-features = false, features = [
+    "json",
+    "rustls-tls",
+] }
+rusqlite = { version = "0.41.1", features = [
+    "bundled",
+    "hooks",
+    "jiff",
+    "uuid",
+    "functions",
+] }
+rusqlite_migration = { version = "2.7" }
+semver = { version = "1.0" }
+serde = { version = "1.0" }
+serde_json = { version = "1.0" }
+serialport = { version = "4.10", default-features = false }
+sha2 = "0.10"
+serde_rusqlite = { version = "0.44.0" }
+serde_sqlite_jsonb = { version = "0.2.1" }
+strum = { version = "0.28.0", features = ["derive"] }
+thiserror = { version = "2.0" }
+tokio = { version = "1.54", features = ["full"] }
+tokio-graceful-shutdown = { version = "0.20.0" }
+tokio-rusqlite-new = { version = "0.15.0" }
+tracing = { version = "0.1.44" }
+tracing-appender = { version = "0.2.5" }
+tracing-log = { version = "0.2.0" }
+tracing-subscriber = { version = "0.3.23", features = ["fmt", "env-filter"] }
+tracing-unwrap = { version = "1.0.1" }
+tui-scrollview = { git = "https://github.com/acelot/tui-widgets.git", rev = "831e6a9" }
+#tui-widget-list = { version = "0.15.4" }
+tui-widget-list = { git = "https://github.com/acelot/tui-widget-list.git", rev = "cb57b26" }
+unicode-width = { version = "0.2.3" }
+uuid = { version = "1.29", features = ["serde", "v7"] }

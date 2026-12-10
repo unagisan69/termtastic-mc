@@ -1,6 +1,6 @@
 # Termtastic MC
 
-A keyboard-driven Rust terminal client for MeshCore, forked from [acelot/termtastic](https://github.com/acelot/termtastic). This first MeshCore build supports channel chat and direct messages through the MeshCore TCP companion protocol. It runs in a terminal on the uConsole. Chat history lasts for the session.
+A keyboard-driven MeshCore client using [the original Termtastic interface](https://github.com/acelot/termtastic) and a MeshCore companion backend. The upstream Chat, Nodes, Dashboard, Settings, Connection, Packets, and Logs screens are available. Messages, unread state, contacts, and path history are stored locally in SQLite.
 
 ## Build and run
 
@@ -9,7 +9,9 @@ cargo build --locked --release
 ./target/release/termtastic-mc --tcp HOST:PORT
 ```
 
-Run without arguments for `127.0.0.1:5000`. Use `--probe [HOST:PORT]` to check that the companion responds without sending a radio message. Use the arrow keys to select a chat, Enter to send, Page Up and Page Down to scroll, and Escape to quit. “Accepted by companion” confirms local submission.
+Run without arguments for `127.0.0.1:5000`. Use `--probe [HOST:PORT]` to check that the companion responds without sending a radio message. Use Tab and Shift+Tab to switch screens, the arrow keys and Enter to open a chat, and Ctrl+C to quit. Inside a chat, Shift+Enter inserts a newline and F5 opens the emoji picker. A message marked `queued` was accepted by the companion. A matching MeshCore receipt marks a direct message delivered.
+
+The Connection screen can save companion endpoints and discover USB serial ports, MeshCore Bluetooth peripherals, and TCP services advertising `_meshcore._tcp`. Pair Bluetooth devices through your desktop first if they require a PIN. Replies and reactions are linked in the local UI and sent as plain quoted text so other MeshCore clients can read them.
 
 ## uConsole with HackerGadgets AIO V2
 
@@ -32,7 +34,7 @@ Start the client and radio together from one terminal:
 ./target/release/termtastic-mc --aio
 ```
 
-Add `--channel '#testing'` to load just that channel. The app starts the Python bridge as a child process, waits for the local TCP listener, and releases the radio when you quit. The bridge uses the existing uConsole identity and radio settings and copies unscoped channels into a private local state directory. The launcher defaults to the MeshCore uConsole Python environment at `/opt/venvs/meshcore-uconsole/bin/python`. Set `TERMTASTIC_MC_BRIDGE_PYTHON` if your installation uses a different interpreter. For an already running companion, use `--tcp HOST:PORT`.
+Add `--channel '#testing'` to load just that channel. The app starts the Python bridge as a child process, waits for the local TCP listener, and releases the radio when you quit. The bridge uses the existing uConsole identity and radio settings and imports unscoped channels into a private local state directory on first launch. Channel edits persist in the selected bridge profile. A launch with `--channel` uses its own profile. The bridge reads LoRa settings from the existing MeshCore uConsole configuration at startup. The launcher defaults to the MeshCore uConsole Python environment at `/opt/venvs/meshcore-uconsole/bin/python`. Set `TERMTASTIC_MC_BRIDGE_PYTHON` if your installation uses a different interpreter. For an already running companion, use `--tcp HOST:PORT`.
 
 ## Add a uConsole panel launcher
 
@@ -47,6 +49,6 @@ The launcher uses LXTerminal and opens the onboard radio with `--aio`. On Raspbe
 
 ## Porting backlog
 
-See [TODO.md](TODO.md) for features from upstream Termtastic that are still missing or partial. The original Meshtastic implementation remains available in Git history.
+See [TODO.md](TODO.md) for the remaining protocol and hardware gaps. The original Meshtastic implementation remains available in Git history.
 
 GPL-3.0. See [LICENSE](LICENSE). Original Termtastic by acelot and its contributors.

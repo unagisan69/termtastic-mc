@@ -1,13 +1,27 @@
-mod aio;
-mod companion;
-mod terminal;
+mod app;
+mod log2state;
+mod meshcore;
+mod meshtastic;
+mod repository;
+mod serde;
+mod service;
+mod state;
+mod types;
+mod ui;
 
 use anyhow::{Context, Result, bail};
+use etcetera::BaseStrategy;
+use meshcore::{aio, companion};
 use std::env;
+
+pub const APP_NAME: &str = env!("CARGO_PKG_NAME");
+pub const APP_VERSION: &str = env!("CARGO_PKG_VERSION");
+pub const APP_REPO: &str = env!("CARGO_PKG_REPOSITORY");
 
 const DEFAULT_ENDPOINT: &str = "127.0.0.1:5000";
 
-fn main() -> Result<()> {
+#[tokio::main]
+async fn main() -> Result<()> {
     let mut args = env::args().skip(1);
     let (endpoint, probe) = match args.next().as_deref() {
         None => (DEFAULT_ENDPOINT.to_owned(), false),
@@ -21,7 +35,7 @@ fn main() -> Result<()> {
                 channels.push(args.next().context("--channel needs a channel name")?);
             }
             let bridge = aio::Bridge::start(&channels)?;
-            let result = open_client(DEFAULT_ENDPOINT, false);
+            let result = open_client(DEFAULT_ENDPOINT, false).await;
             drop(bridge);
             return result;
         }
@@ -43,14 +57,21 @@ fn main() -> Result<()> {
         bail!("Too many arguments. See --help.");
     }
 
-    open_client(&endpoint, probe)
+    open_client(&endpoint, probe).await
 }
 
-fn open_client(endpoint: &str, probe: bool) -> Result<()> {
-    let mut companion = companion::Companion::connect(endpoint)?;
+async fn open_client(endpoint: &str, probe: bool) -> Result<()> {
     if probe {
+        let companion = companion::Companion::connect(endpoint)?;
         println!("Connected to MeshCore companion {:?}", companion.name);
         return Ok(());
     }
-    terminal::run(companion.load_conversations()?, &mut companion)
+    let xdg = etcetera::choose_base_strategy().map_err(|e| anyhow::anyhow!("{e}"))?;
+    app::run(
+        xdg.data_dir().join(APP_NAME),
+        xdg.config_dir().join(APP_NAME),
+        endpoint.parse()?,
+    )
+    .await;
+    Ok(())
 }
