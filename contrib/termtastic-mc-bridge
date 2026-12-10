@@ -1,0 +1,5 @@
+#!/bin/sh
+set -eu
+data="${XDG_DATA_HOME:-$HOME/.local/share}/termtastic-mc"
+python="${TERMTASTIC_MC_BRIDGE_PYTHON:-/opt/venvs/meshcore-uconsole/bin/python}"
+exec "$python" "$data/uconsole_bridge.py" "$data/meshterm-spi-bridge" "$@"

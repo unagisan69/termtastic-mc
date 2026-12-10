@@ -2,14 +2,17 @@
 """Start a local MeshCore TCP companion from an existing meshcore-uconsole setup."""
 
 import argparse
+import fcntl
 import importlib.machinery
 import importlib.util
 import json
 import os
 from pathlib import Path
+import signal
 import sqlite3
 import sys
 import tempfile
+import threading
 
 RADIO_SETTINGS = (
     "bus_id", "cs_id", "cs_pin", "gpio_chip", "reset_pin", "busy_pin", "irq_pin",
@@ -24,6 +27,7 @@ def main():
     parser.add_argument("bridge", type=Path, help="Path to meshterm-spi-bridge")
     parser.add_argument("--port", type=int, default=5000)
     parser.add_argument("--channel", action="append", help="Import only this channel, repeatable")
+    parser.add_argument("--managed", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     if not 1 <= args.port <= 65535:
         parser.error("Port must be in the range 1–65535")
@@ -83,11 +87,25 @@ def main():
     os.umask(0o077)
     data = (state / "termtastic-mc/bridge").resolve()
     data.mkdir(mode=0o700, parents=True, exist_ok=True)
-    with tempfile.NamedTemporaryFile(mode="w", dir=data, delete=False) as output:
-        json.dump(channels, output)
-    Path(output.name).replace(data / "channels.json")
-    bridge.APP_NAME = str(data)
-    return bridge.run_bridge("127.0.0.1", args.port, settings.get("node_name") or "uConsole")
+    with (data / "radio.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            parser.error("A Termtastic MC bridge is already running")
+        with tempfile.NamedTemporaryFile(mode="w", dir=data, delete=False) as output:
+            json.dump(channels, output)
+        Path(output.name).replace(data / "channels.json")
+        bridge.APP_NAME = str(data)
+        if args.managed:
+            def stop_when_client_exits():
+                sys.stdin.buffer.read()
+                os.kill(os.getpid(), signal.SIGINT)
+
+            threading.Thread(target=stop_when_client_exits, daemon=True).start()
+        try:
+            return bridge.run_bridge("127.0.0.1", args.port, settings.get("node_name") or "uConsole")
+        except KeyboardInterrupt:
+            return 0
 
 
 if __name__ == "__main__":
