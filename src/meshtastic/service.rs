@@ -516,6 +516,7 @@ impl Session<'_> {
                 // LOG_RX_DATA gives the on-air bytes plus signed SNR/RSSI.
                 0x88 if frame.len() > 3 => {
                     let packet = proto::MeshPacket {
+                        rx_time: u32::try_from(jiff::Timestamp::now().as_second()).ok(),
                         rx_snr: f32::from(frame[1] as i8) / 4.0,
                         rx_rssi: Some(i32::from(frame[2] as i8)),
                         transport_mechanism: mesh_packet::TransportMechanism::TransportInternal as i32,
@@ -562,6 +563,22 @@ impl Session<'_> {
         }
     }
 
+    fn send_chat(&mut self, chat: crate::types::Chat, text: TextMessage, reply: Option<u32>) -> Result<()> {
+        let destination = match chat {
+            crate::types::Chat::Channel(channel_id) => self
+                .channels
+                .iter()
+                .find_map(|(slot, id)| (*id == channel_id).then_some(Destination::Channel(*slot)))
+                .context("Channel is not on the MeshCore companion")?,
+            crate::types::Chat::Direct(node_id) => self
+                .contacts
+                .get(&node_id)
+                .map(|key| Destination::Contact(prefix(key)))
+                .context("Contact is not on the MeshCore companion")?,
+        };
+        self.send_text(destination, text, reply)
+    }
+
     fn handle(&mut self, command: Command) {
         let event = match command {
             Command::SendBroadcastTextMessage {
@@ -569,37 +586,19 @@ impl Session<'_> {
                 reply_packet_id,
                 text,
                 ..
-            } => {
-                let slot = self
-                    .channels
-                    .iter()
-                    .find_map(|(slot, id)| (*id == channel_id).then_some(*slot));
-                match slot
-                    .context("Channel is not on the MeshCore companion")
-                    .and_then(|index| self.send_text(Destination::Channel(index), text, reply_packet_id))
-                {
-                    Ok(()) => Event::MessageAccepted,
-                    Err(error) => Event::MessageRejected(error.to_string()),
-                }
-            }
+            } => match self.send_chat(crate::types::Chat::Channel(channel_id), text, reply_packet_id) {
+                Ok(()) => Event::MessageAccepted,
+                Err(error) => Event::MessageRejected(error.to_string()),
+            },
             Command::SendDirectTextMessage {
                 node_num,
                 reply_packet_id,
                 text,
                 ..
-            } => {
-                let destination = self
-                    .contacts
-                    .get(&node_num)
-                    .map(|key| Destination::Contact(prefix(key)));
-                match destination
-                    .context("Contact is not on the MeshCore companion")
-                    .and_then(|target| self.send_text(target, text, reply_packet_id))
-                {
-                    Ok(()) => Event::MessageAccepted,
-                    Err(error) => Event::MessageRejected(error.to_string()),
-                }
-            }
+            } => match self.send_chat(crate::types::Chat::Direct(node_num), text, reply_packet_id) {
+                Ok(()) => Event::MessageAccepted,
+                Err(error) => Event::MessageRejected(error.to_string()),
+            },
             Command::BroadcastNodeInfo { .. } => match self.companion.request(&[0x07], &[0x00]) {
                 Ok(_) => Event::NodeInfoBroadcastSent,
                 Err(error) => Event::NodeInfoBroadcastFailed(error.to_string()),
@@ -625,6 +624,38 @@ impl Session<'_> {
             Command::IgnoreNode { node_num, .. } => Event::NodeIgnoreAccepted(node_num),
             Command::UnignoreNode { node_num, .. } => Event::NodeUnignoreAccepted(node_num),
             Command::ToggleMutedNode { node_num, .. } => Event::NodeToggleMutedAccepted(node_num),
+            Command::WebControl(control, reply) => {
+                use crate::web::RadioControl;
+                let result = match control {
+                    RadioControl::Channel(change) => {
+                        let name = match &change {
+                            crate::meshcore::companion::ChannelChange::Add(channel) => Some(channel.name.clone()),
+                            _ => None,
+                        };
+                        self.companion.change_channel(change).and_then(|(_, channels)| {
+                            let id = name.and_then(|name| {
+                                channels
+                                    .iter()
+                                    .find(|channel| channel.name == name)
+                                    .map(|channel| channel.id)
+                            });
+                            self.replace_channels(channels)?;
+                            Ok(serde_json::json!({"chat": id.map(|id| format!("channel:{id}"))}))
+                        })
+                    }
+                    RadioControl::Send(chat, text) => self
+                        .send_chat(chat, TextMessage::Text(text), None)
+                        .map(|()| serde_json::json!({})),
+                    RadioControl::Rename(name) => self.rename(name).map(|()| serde_json::json!({})),
+                    RadioControl::Radio(radio) => self.companion.set_radio(radio.clone()).map(|()| {
+                        let _ = self.actions.send(StateAction::MeshCoreRadioSet(radio));
+                        serde_json::json!({})
+                    }),
+                    RadioControl::Announce => self.companion.request(&[0x07], &[0x00]).map(|_| serde_json::json!({})),
+                };
+                let _ = reply.try_send(result);
+                return;
+            }
             Command::ChangeMeshCoreChannel(change) => {
                 let result = self.companion.change_channel(change).and_then(|(message, channels)| {
                     self.replace_channels(channels)?;

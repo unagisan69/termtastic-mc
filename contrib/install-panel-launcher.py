@@ -14,7 +14,7 @@ from xml.etree import ElementTree
 APP_ID = "termtastic-mc"
 LABWC_RULE = (
     '<windowRule identifier="lxterminal" title="*termtastic?mc*">'
-    '<action name="ToggleFullscreen" /></windowRule>'
+    '<action name="Maximize" direction="both" /></windowRule>'
 )
 
 
@@ -48,14 +48,26 @@ def update_labwc(path):
     original = template.read_text()
     root = ElementTree.fromstring(original)
     rules = root.find("{*}windowRules")
-    if rules is not None and any(
-        rule.get("identifier") == "lxterminal"
-        and rule.get("title") == "*termtastic?mc*"
-        and any(action.get("name") in ("ToggleFullscreen", "SetFullscreen")
-                for action in rule.findall("{*}action"))
-        for rule in rules.findall("{*}windowRule")
-    ):
-        return
+    matching_rule = re.compile(r"<(?:[\w.-]+:)?windowRule\b[^>]*>.*?</(?:[\w.-]+:)?windowRule\s*>", re.S)
+    for match in matching_rule.finditer(original):
+        fragment = re.sub(r"(<\/?)[\w.-]+:", r"\1", match[0])
+        window = ElementTree.fromstring(fragment)
+        if window.get("identifier") != "lxterminal" or window.get("title") != "*termtastic?mc*":
+            continue
+        old_action = re.compile(
+            r'<(?P<prefix>[\w.-]+:)?action\b(?=[^>]*\bname\s*=\s*["\']'
+            r'(?:ToggleFullscreen|SetFullscreen)["\'])[^>]*(?:/>|>\s*</(?:[\w.-]+:)?action\s*>)'
+        )
+        migrated, count = old_action.subn(
+            lambda action: f'<{action["prefix"] or ""}action name="Maximize" direction="both" />', match[0]
+        )
+        if count:
+            updated = original[:match.start()] + migrated + original[match.end():]
+            ElementTree.fromstring(updated)
+            save_config(path, template, updated)
+            return
+        if any(action.get("name") == "Maximize" for action in window.findall("{*}action")):
+            return
 
     if rules is None:
         closing = re.search(r"</(?:[\w.-]+:)?openbox_config\s*>", original)
@@ -94,7 +106,10 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--binary", type=Path, default=home / ".local/bin/termtastic-mc")
     parser.add_argument("--menu-only", action="store_true", help="Skip wf-panel-pi configuration")
+    parser.add_argument("--web-port", type=int, default=8080, help="Local browser port (0 disables browser access)")
     args = parser.parse_args()
+    if not 0 <= args.web_port <= 65535:
+        parser.error("--web-port must be between 0 and 65535")
     binary = args.binary.expanduser().resolve()
     if not binary.is_file() or not os.access(binary, os.X_OK):
         parser.error(f"No executable client at {binary}")
@@ -108,6 +123,8 @@ def main():
     entry = data / f"applications/{APP_ID}.desktop"
     # LXTerminal accepts the executable and its arguments after -e.
     command = f"{quote_exec(terminal)} --no-remote --title={quote_exec('Termtastic MC')} -e {quote_exec(str(binary))} --aio"
+    if args.web_port:
+        command += f" --web {args.web_port}"
     for path in (icon, entry):
         path.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(Path(__file__).parent / "icons" / icon.name, icon)
@@ -133,7 +150,7 @@ def main():
         parser.exit(1, f"Installed the menu entry but could not pin it: {error}\n")
     print("Installed Termtastic MC in the menu and pinned it to wf-panel-pi.")
     if shutil.which("labwc"):
-        print("Run labwc --reconfigure in the desktop session to activate the fullscreen rule.")
+        print("Run labwc --reconfigure in the desktop session to activate the maximize rule.")
 
 
 if __name__ == "__main__":

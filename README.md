@@ -63,10 +63,24 @@ install -m 755 ./target/release/termtastic-mc "$HOME/.local/bin/"
 python3 contrib/install-panel-launcher.py
 ```
 
-The launcher uses LXTerminal and opens the onboard radio with `--aio`. On Raspberry Pi OS it adds Termtastic MC to wf-panel-pi, next to MeshCore Console when present. Use `--menu-only` to install an application menu entry on another panel, or `--binary /path/to/termtastic-mc` to select a different build. On Labwc the installer adds a Termtastic MC fullscreen window rule. Run `labwc --reconfigure` from the desktop session to apply the rule immediately. If the panel has cached its launchers, the change appears on your next desktop login.
+The launcher uses LXTerminal and opens the onboard radio with `--aio`. On Raspberry Pi OS it adds Termtastic MC to wf-panel-pi, next to MeshCore Console when present. Use `--menu-only` to install an application menu entry on another panel, or `--binary /path/to/termtastic-mc` to select a different build. On Labwc the installer opens Termtastic MC maximized so the desktop panel stays visible. Re-run the installer to replace the previous fullscreen rule. Run `labwc --reconfigure` from the desktop session to apply the rule immediately. If the panel has cached its launchers, the change appears on your next desktop login.
+
+## Browser interface
+
+Open [http://127.0.0.1:8080](http://127.0.0.1:8080) on the uConsole while Termtastic MC is running from the panel. For a manual launch, add `--web 8080` to `--aio` or `--tcp HOST:PORT`. Set the panel port with `--web-port PORT` or disable it with `--web-port 0` when running the installer.
+
+The browser uses the [MeshCore Zero frontend](https://github.com/unagisan69/meshcore-zero/tree/750f48c/meshcore_zero/web_static) with the same radio connection, messages, and channel list as the terminal. It includes chat, emoji, quoted replies, direct messages with known contacts, channel management, node search, signal charts, an offline node map, and companion identity and LoRa settings. Choose **Add Channel → Hashtag** and enter just the name to join a hashtag channel.
+
+![Termtastic MC browser chat with a fictional field-notes conversation](docs/screenshots/browser-chat.png)
+
+The web server listens on loopback. To use it from another computer, open an SSH tunnel and then visit the same URL on that computer.
+
+```sh
+ssh -N -L 8080:127.0.0.1:8080 unagi@clockworkpi.local
+```
 
 ## Porting backlog
 
 See [TODO.md](TODO.md) for the remaining protocol and hardware gaps. The original Meshtastic implementation remains available in Git history.
 
-GPL-3.0. See [LICENSE](LICENSE). Original Termtastic by acelot and its contributors.
+GPL-3.0. See [LICENSE](LICENSE). Original Termtastic by acelot and its contributors. The MeshCore Zero assets retain their [MIT notice](src/web/LICENSE.meshcore-zero).

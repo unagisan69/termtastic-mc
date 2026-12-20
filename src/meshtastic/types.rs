@@ -260,6 +260,10 @@ pub enum CommandToMeshtastic {
     },
     SaveMeshCoreRadio(crate::meshcore::companion::RadioParameters),
     ChangeMeshCoreChannel(crate::meshcore::companion::ChannelChange),
+    WebControl(
+        crate::web::RadioControl,
+        tokio::sync::mpsc::Sender<anyhow::Result<serde_json::Value>>,
+    ),
     SaveConfig {
         form_id: FormId,
         config: config::PayloadVariant,

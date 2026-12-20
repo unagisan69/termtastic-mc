@@ -448,7 +448,7 @@ impl PersistenceService {
                     };
                 }));
             }
-            StateAction::ChatSelectMessage(chat, _) => {
+            StateAction::ChatSelectMessage(chat, _) | StateAction::ChatMarkRead(chat, _) => {
                 let Some(repository) = &self.repository else {
                     return;
                 };

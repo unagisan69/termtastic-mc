@@ -22,6 +22,7 @@ pub enum StateAction {
     },
     ChatPurge(Chat),
     ChatSelectMessage(Chat, Uuid),
+    ChatMarkRead(Chat, Uuid),
     ConnectionFail {
         error: String,
     },

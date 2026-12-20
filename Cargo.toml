@@ -1,6 +1,6 @@
 [package]
 name = "termtastic-mc"
-version = "0.2.5"
+version = "0.2.6"
 edition = "2024"
 rust-version = "1.95.0"
 authors = ["acelot <provaleriy@gmail.com>"]
@@ -38,6 +38,9 @@ crossterm = { version = "0.29.0", features = ["event-stream"] }
 emojis = { version = "0.9.1" }
 etcetera = { version = "0.11.0" }
 futures = { version = "0.3.34" }
+http-body-util = "0.1"
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
 hostaddr = { version = "1.1", features = ["serde"] }
 image = { version = "0.25", default-features = false }
 itertools = { version = "0.15.0" }
@@ -91,4 +94,5 @@ tui-scrollview = { git = "https://github.com/acelot/tui-widgets.git", rev = "831
 #tui-widget-list = { version = "0.15.4" }
 tui-widget-list = { git = "https://github.com/acelot/tui-widget-list.git", rev = "cb57b26" }
 unicode-width = { version = "0.2.3" }
+url = "2"
 uuid = { version = "1.29", features = ["serde", "v7"] }

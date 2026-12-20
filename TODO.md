@@ -22,4 +22,10 @@ Baseline: [upstream Termtastic at 8b86d22](https://github.com/acelot/termtastic/
 - [ ] Populate dashboard modules from MeshCore capabilities. Upstream Meshtastic-specific hardware, role, uptime, and telemetry fields may be unavailable.
 - [ ] Evaluate MeshCore equivalents for Meshtastic modules such as canned messages, store-and-forward, MQTT, notifications, and security administration.
 
+The browser interface port has its own remaining items.
+
+- [ ] Add repeater administration and manual contact import from the browser.
+- [ ] Add web access to device GPS and richer radio diagnostics where the companion provides them.
+- [ ] Add MeshCore Zero region and custom profile management for supported Termtastic radios. Cardputer display, sound, Wi-Fi, and pairing controls are hardware-specific.
+
 Configuration-link import and setting device time from the host were also unfinished in the upstream baseline.

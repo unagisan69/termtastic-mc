@@ -16,7 +16,12 @@ use crate::{
     ui::Ui,
 };
 
-pub async fn run(data_dir: PathBuf, config_dir: PathBuf, endpoint: hostaddr::HostAddr<String>) {
+pub async fn run(
+    data_dir: PathBuf,
+    config_dir: PathBuf,
+    endpoint: hostaddr::HostAddr<String>,
+    web_listener: Option<tokio::net::TcpListener>,
+) {
     let initial_device = crate::types::Device::Tcp {
         address: endpoint,
         name: None,
@@ -178,6 +183,14 @@ pub async fn run(data_dir: PathBuf, config_dir: PathBuf, endpoint: hostaddr::Hos
             "MeshCoreService",
             async |subsys: &mut SubsystemHandle| meshcore_service.run(subsys).await,
         ));
+
+        if let Some(listener) = web_listener {
+            let web = crate::web::Web::new(listener, state_rx.clone(), state_action_tx, meshtastic_command_tx);
+            s.start(SubsystemBuilder::new(
+                "Web",
+                async move |subsys: &mut SubsystemHandle| web.run(subsys).await,
+            ));
+        }
 
         s.start(SubsystemBuilder::new(
             "UI",

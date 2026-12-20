@@ -823,6 +823,16 @@ impl Store {
             StateAction::ChatSelectMessage(chat, message_id) => self
                 .state_tx
                 .send_if_modified(|state| state.chats.entry(chat).or_default().select(message_id)),
+            StateAction::ChatMarkRead(chat, message_id) => self.state_tx.send_if_modified(|state| {
+                let Some(chat_state) = state.chats.get_mut(&chat) else {
+                    return false;
+                };
+                if chat_state.position.max_id >= message_id || !chat_state.ids.contains(&message_id) {
+                    return false;
+                }
+                chat_state.position.max_id = message_id;
+                true
+            }),
             StateAction::RxIndicatorTrigger => {
                 self.state_tx.send_modify(|state| {
                     state.rx_indicator_t = Instant::now();

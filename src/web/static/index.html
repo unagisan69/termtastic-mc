@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Termtastic MC</title>
+<link rel="icon" type="image/png" href="/favicon.png">
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header id="toolbar">
+  <div class="brand"><h1>Termtastic MC</h1><small class="node-line"><span id="name">Connecting…</span><span aria-hidden="true"> - </span><span id="radio" role="status">Connecting…</span></small></div>
+  <nav id="views" aria-label="Views"><button data-view="chat" type="button">Channels</button><button data-view="nodes" type="button">Nodes</button><button data-view="signal" type="button">Signal</button><button data-view="map" type="button">Map</button><button data-view="settings" type="button">Settings</button><button id="add-channel" type="button">Add Channel</button></nav>
+</header>
+<aside>
+  <h2 class="sidebar-title">Conversations</h2>
+  <nav id="chats" aria-label="Conversations"></nav>
+</aside>
+<main>
+  <header><button id="back" type="button" aria-label="Back to conversations">‹</button><h2 id="title">Choose a conversation</h2><button id="leave-channel" type="button" class="plain" hidden>Leave channel</button></header>
+  <div id="content"></div>
+  <p id="notice" role="alert"></p>
+  <form id="compose" hidden><button id="emoji-toggle" type="button" class="plain" aria-label="Choose emoji" aria-expanded="false" aria-controls="emoji-picker">☺</button><textarea id="text" rows="1" aria-label="Message" placeholder="Message"></textarea><span id="count" aria-label="Bytes left"></span><button id="send">Send</button></form>
+<section id="emoji-picker" hidden aria-label="Emoji picker">
+    <div class="bar"><strong>Emoji</strong><button id="emoji-close" type="button" class="plain" aria-label="Close emoji picker">×</button></div>
+    <input id="emoji-search" type="search" aria-label="Search emoji" placeholder="Search emoji">
+    <div id="emoji-grid"></div><p class="empty">Emoji appearance follows your device’s font.</p>
+  </section>
+</main>
+<dialog id="channel-dialog" aria-labelledby="channel-dialog-title">
+  <form id="join">
+    <h2 id="channel-dialog-title">Add Channel</h2>
+    <label for="channel-type">Channel type</label>
+    <select id="channel-type"><option value="hashtag">Hashtag</option><option value="private">Private</option><option value="public">Public</option></select>
+    <label for="channel" id="channel-label">Hashtag name</label>
+    <input id="channel" aria-label="Channel name" value="#" maxlength="31" autocomplete="off">
+    <label id="channel-key-label" for="channel-key" hidden>Shared key · 32 Hex characters or Base64</label>
+    <input id="channel-key" type="password" maxlength="96" autocomplete="off" aria-label="Shared channel key" hidden>
+    <p id="channel-hint" class="empty"></p><p id="join-error" role="alert"></p>
+    <div class="dialog-actions"><button id="join-cancel" type="button" class="plain">Cancel</button><button id="join-submit">Join channel</button></div>
+  </form>
+</dialog>
+<dialog id="leave-dialog" aria-labelledby="leave-title">
+  <form id="leave-form">
+    <h2 id="leave-title">Leave channel?</h2>
+    <p>This removes the channel from the companion radio.</p>
+    <p id="leave-error" role="alert"></p>
+    <div class="dialog-actions"><button id="leave-cancel" type="button" class="plain" autofocus>Cancel</button><button id="leave-confirm" class="danger">Leave channel</button></div>
+  </form>
+</dialog>
+<dialog id="dm-dialog" aria-labelledby="dm-title">
+  <div class="dm-dialog-content">
+    <h2 id="dm-title">Private message</h2><p id="dm-hint"></p>
+    <div id="dm-candidates"></div>
+    <div class="dialog-actions"><button id="dm-cancel" type="button" class="plain" autofocus>Cancel</button><button id="dm-search" type="button">Search Nodes</button></div>
+    <p id="dm-error" role="alert"></p>
+  </div>
+</dialog>
+<script src="/app.js"></script>
+<script src="/signal.js"></script>
+<script src="/map.js"></script>
+<script src="/channels.js"></script>
+<script src="/emoji.js"></script>
+<script src="/settings.js"></script>
+<script src="/start.js"></script>
+</body>
+</html>
