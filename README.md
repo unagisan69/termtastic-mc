@@ -73,11 +73,15 @@ The browser uses the [MeshCore Zero frontend](https://github.com/unagisan69/mesh
 
 ![Termtastic MC browser chat with a fictional field-notes conversation](docs/screenshots/browser-chat.png)
 
-The web server listens on loopback. To use it from another computer, open an SSH tunnel and then visit the same URL on that computer.
+To enable access from other devices on a trusted local network, reinstall the launcher and reopen Termtastic MC.
 
 ```sh
-ssh -N -L 8080:127.0.0.1:8080 unagi@clockworkpi.local
+python3 contrib/install-panel-launcher.py --web-lan
 ```
+
+Open [http://clockworkpi.local:8080](http://clockworkpi.local:8080) from another device on the network. If local hostname discovery is unavailable, use the uConsole’s private IPv4 address with the same port. The installer uses your device’s hostname with a `.local` suffix. To enable this from a terminal, run `termtastic-mc --aio --web 8080 --web-lan clockworkpi.local`.
+
+LAN mode uses plain HTTP without pairing. Anyone on the network who can reach the page can read chat history, send messages, and operate the exposed radio controls. Use it on a trusted network and keep the port off internet-facing router forwards. Running the installer without `--web-lan` restores access from the uConsole only.
 
 ## Porting backlog
 

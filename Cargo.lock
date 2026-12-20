@@ -3910,7 +3910,7 @@ dependencies = [
 
 [[package]]
 name = "termtastic-mc"
-version = "0.2.6"
+version = "0.2.7"
 dependencies = [
  "ansi-to-tui",
  "anyhow",
@@ -3923,6 +3923,7 @@ dependencies = [
  "etcetera 0.11.0",
  "futures",
  "hostaddr",
+ "http",
  "http-body-util",
  "hyper",
  "hyper-util",

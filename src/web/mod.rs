@@ -1,4 +1,9 @@
-use std::{convert::Infallible, sync::Arc, time::Duration};
+use std::{
+    convert::Infallible,
+    net::{IpAddr, Ipv4Addr, SocketAddr},
+    sync::Arc,
+    time::Duration,
+};
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
 use http_body_util::{BodyExt, Full, Limited};
@@ -37,14 +42,44 @@ pub enum RadioControl {
     Announce,
 }
 
+pub struct Listener {
+    socket: TcpListener,
+    hostname: Option<String>,
+}
+
+impl Listener {
+    pub async fn bind(port: u16, hostname: Option<String>) -> Result<Self> {
+        if let Some(name) = &hostname {
+            ensure!(
+                name.len() <= 253
+                    && name.split('.').all(|label| {
+                        !label.is_empty()
+                            && label.len() <= 63
+                            && !label.starts_with('-')
+                            && !label.ends_with('-')
+                            && label.bytes().all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+                    }),
+                "Enter a DNS hostname for --web-lan"
+            );
+        }
+        let address = if hostname.is_some() {
+            Ipv4Addr::UNSPECIFIED
+        } else {
+            Ipv4Addr::LOCALHOST
+        };
+        let socket = TcpListener::bind((address, port))
+            .await
+            .context("Could not start the web interface")?;
+        Ok(Self { socket, hostname })
+    }
+}
+
 pub struct Web {
-    listener: TcpListener,
+    listener: Listener,
     session: Arc<Session>,
 }
 
 struct Session {
-    host: String,
-    origin: String,
     state: watch::Receiver<State>,
     actions: mpsc::UnboundedSender<StateAction>,
     commands: mpsc::UnboundedSender<Command>,
@@ -53,17 +88,14 @@ struct Session {
 
 impl Web {
     pub fn new(
-        listener: TcpListener,
+        listener: Listener,
         state: watch::Receiver<State>,
         actions: mpsc::UnboundedSender<StateAction>,
         commands: mpsc::UnboundedSender<Command>,
     ) -> Self {
-        let host = listener.local_addr().expect("bound web listener").to_string();
         Self {
             listener,
             session: Arc::new(Session {
-                origin: format!("http://{host}"),
-                host,
                 state,
                 actions,
                 commands,
@@ -73,18 +105,26 @@ impl Web {
     }
 
     pub async fn run(self, subsystem: &mut SubsystemHandle) -> Result<()> {
-        tracing::info!(url = %self.session.origin, "MeshCore web interface");
+        let address = self.listener.socket.local_addr()?;
+        let hostname = self.listener.hostname.map(Arc::<str>::from);
+        tracing::info!(%address, lan_hostname = hostname.as_deref(), "MeshCore web interface");
         let mut connections = JoinSet::new();
         loop {
             tokio::select! {
                 _ = subsystem.on_shutdown_requested() => return Ok(()),
-                result = self.listener.accept(), if connections.len() < 32 => {
-                    let (stream, _) = result?;
+                result = self.listener.socket.accept(), if connections.len() < 32 => {
+                    let (stream, peer) = result?;
+                    let local = stream.local_addr()?;
+                    if !local_network(peer.ip()) || !local_network(local.ip()) {
+                        continue;
+                    }
                     let session = Arc::clone(&self.session);
+                    let hostname = hostname.clone();
                     connections.spawn(async move {
                         let service = service_fn(move |request| {
                             let session = Arc::clone(&session);
-                            async move { Ok::<_, Infallible>(session.respond(request).await) }
+                            let hostname = hostname.clone();
+                            async move { Ok::<_, Infallible>(session.respond(request, local, hostname.as_deref()).await) }
                         });
                         let _ = http1::Builder::new()
                             .timer(TokioTimer::new())
@@ -100,18 +140,42 @@ impl Web {
     }
 }
 
-impl Session {
-    async fn respond(&self, request: Request<Incoming>) -> Response<Full<Bytes>> {
-        let headers = request.headers();
-        let verified_host = headers.get(header::HOST).and_then(|value| value.to_str().ok()) == Some(&self.host);
-        let cross_origin = headers
+fn local_network(address: IpAddr) -> bool {
+    matches!(address, IpAddr::V4(ip) if ip.is_loopback() || ip.is_private() || ip.is_link_local())
+}
+
+fn request_allowed(headers: &header::HeaderMap, local: SocketAddr, hostname: Option<&str>) -> bool {
+    let Some(host) = headers.get(header::HOST).and_then(|value| value.to_str().ok()) else {
+        return false;
+    };
+    let Ok(authority) = host.parse::<http::uri::Authority>() else {
+        return false;
+    };
+    let name = authority.host();
+    let valid_host = !host.contains('@')
+        && (authority.port_u16() == Some(local.port()) || (name == host && local.port() == 80))
+        && (name.parse::<IpAddr>().ok() == Some(local.ip())
+            || (local.ip().is_loopback() && name.eq_ignore_ascii_case("localhost"))
+            || hostname.is_some_and(|allowed| name.eq_ignore_ascii_case(allowed)));
+    valid_host
+        && headers
             .get(header::ORIGIN)
-            .is_some_and(|value| value != self.origin.as_str())
-            || headers.get("sec-fetch-site").is_some_and(|value| value == "cross-site");
-        if !verified_host || cross_origin {
+            .is_none_or(|value| value == format!("http://{host}").as_str())
+        && headers.get("sec-fetch-site").is_none_or(|value| value != "cross-site")
+}
+
+impl Session {
+    async fn respond(
+        &self,
+        request: Request<Incoming>,
+        local: SocketAddr,
+        hostname: Option<&str>,
+    ) -> Response<Full<Bytes>> {
+        let headers = request.headers();
+        if !request_allowed(headers, local, hostname) {
             return json_response(
                 StatusCode::FORBIDDEN,
-                json!({"error": "Open the local Termtastic MC URL"}),
+                json!({"error": "Open the configured Termtastic MC hostname or its local IP address"}),
             );
         }
 
@@ -430,4 +494,29 @@ fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
         "/start.js" => (javascript, include_bytes!("static/start.js")),
         _ => return None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn lan_requests_require_a_known_host_and_same_origin() {
+        let local = "192.168.1.20:8080".parse().unwrap();
+        let mut headers = header::HeaderMap::new();
+        headers.insert(header::HOST, "clockworkpi.local:8080".parse().unwrap());
+        assert!(request_allowed(&headers, local, Some("clockworkpi.local")));
+        assert!(!request_allowed(&headers, local, None));
+        headers.insert(header::ORIGIN, "https://other.example".parse().unwrap());
+        assert!(!request_allowed(&headers, local, Some("clockworkpi.local")));
+        headers.insert(header::ORIGIN, "http://clockworkpi.local:8080".parse().unwrap());
+        assert!(request_allowed(&headers, local, Some("clockworkpi.local")));
+        headers.remove(header::ORIGIN);
+        headers.insert(header::HOST, "192.168.1.20:8080".parse().unwrap());
+        assert!(request_allowed(&headers, local, Some("clockworkpi.local")));
+        headers.insert(header::HOST, "other.example:8080".parse().unwrap());
+        assert!(!request_allowed(&headers, local, Some("clockworkpi.local")));
+        assert!(local_network("192.168.1.10".parse().unwrap()));
+        assert!(!local_network("8.8.8.8".parse().unwrap()));
+    }
 }

@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import socket
 import stat
 import tempfile
 from xml.etree import ElementTree
@@ -107,7 +108,10 @@ def main():
     parser.add_argument("--binary", type=Path, default=home / ".local/bin/termtastic-mc")
     parser.add_argument("--menu-only", action="store_true", help="Skip wf-panel-pi configuration")
     parser.add_argument("--web-port", type=int, default=8080, help="Local browser port (0 disables browser access)")
+    parser.add_argument("--web-lan", action="store_true", help="Allow browser access from the local network")
     args = parser.parse_args()
+    if args.web_lan and args.web_port == 0:
+        parser.error("--web-lan requires an enabled browser port")
     if not 0 <= args.web_port <= 65535:
         parser.error("--web-port must be between 0 and 65535")
     binary = args.binary.expanduser().resolve()
@@ -125,6 +129,9 @@ def main():
     command = f"{quote_exec(terminal)} --no-remote --title={quote_exec('Termtastic MC')} -e {quote_exec(str(binary))} --aio"
     if args.web_port:
         command += f" --web {args.web_port}"
+    if args.web_lan:
+        hostname = socket.gethostname().split(".")[0] + ".local"
+        command += f" --web-lan {quote_exec(hostname)}"
     for path in (icon, entry):
         path.parent.mkdir(parents=True, exist_ok=True)
     shutil.copyfile(Path(__file__).parent / "icons" / icon.name, icon)

@@ -20,7 +20,7 @@ pub async fn run(
     data_dir: PathBuf,
     config_dir: PathBuf,
     endpoint: hostaddr::HostAddr<String>,
-    web_listener: Option<tokio::net::TcpListener>,
+    web_listener: Option<crate::web::Listener>,
 ) {
     let initial_device = crate::types::Device::Tcp {
         address: endpoint,
