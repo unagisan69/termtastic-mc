@@ -157,6 +157,20 @@ impl ChatService {
                     }
                     _ => {}
                 },
+                UiAction::RetryMeshCoreMessage(chat, id) => {
+                    if let Chat::Direct(_) = chat
+                        && let Some(message) = state.messages.get(&id)
+                        && state.my_node_key == Some(message.from)
+                        && message
+                            .delivery_state
+                            .as_ref()
+                            .is_some_and(crate::types::DeliveryState::meshcore_can_retry)
+                    {
+                        let _ = self
+                            .meshtastic_command_tx
+                            .send(CommandToMeshtastic::RetryMeshCoreMessage(message.packet_id));
+                    }
+                }
                 UiAction::ChatSelectMessage(chat, message_id) => {
                     let _ = self
                         .state_action_tx

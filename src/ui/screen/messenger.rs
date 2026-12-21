@@ -92,7 +92,16 @@ impl<'a> Screen for Messenger<'a> {
             .map(|s| s.selected.is_some())
             .unwrap_or(false);
 
+        let can_retry = self
+            .list_states
+            .get(active_chat)
+            .and_then(|list| list.selected)
+            .and_then(|index| state.chats.get(active_chat)?.ids.get_index(index))
+            .and_then(|id| state.messages.get(id))
+            .is_some_and(|message| retryable(state, *active_chat, message));
+
         Vec::from([
+            (can_retry && !input_has_something).then_some(Hotkey::new("F7", "reset path + retry")),
             (!input_has_something).then_some(Hotkey::new("↑↓", "scroll")),
             (is_message_selected && !input_has_something).then_some(Hotkey::new("enter", "expand")),
             (is_message_selected && !input_has_something).then_some(Hotkey::new("F2", "reply")),
@@ -308,6 +317,17 @@ impl<'a> Screen for Messenger<'a> {
                 }
                 KeyCode::F(5) if modifiers.is_empty() => {
                     self.is_emoji_selector_visible = true;
+                    return UiAction::Consumed;
+                }
+                KeyCode::F(7) if modifiers.is_empty() && input_widget.is_empty() => {
+                    if let Some(message) = list_state
+                        .selected
+                        .and_then(|index| messages_ids.get_index(index))
+                        .and_then(|id| state.messages.get(id))
+                        && retryable(state, *active_chat, message)
+                    {
+                        return UiAction::RetryMeshCoreMessage(*active_chat, message.id);
+                    }
                     return UiAction::Consumed;
                 }
                 KeyCode::F(6) if modifiers.is_empty() => {
@@ -578,6 +598,19 @@ fn new_input_widget() -> TextArea<'static> {
     input.set_cursor_line_style(Style::default());
 
     input
+}
+
+fn retryable(state: &State, chat: Chat, message: &Message) -> bool {
+    chat.is_direct()
+        && state.my_node_key == Some(message.from)
+        && message
+            .delivery_state
+            .as_ref()
+            .is_some_and(DeliveryState::meshcore_can_retry)
+        && jiff::Timestamp::now()
+            .as_second()
+            .saturating_sub(message.datetime.as_second())
+            < 300
 }
 
 #[cfg(test)]

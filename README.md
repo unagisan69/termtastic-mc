@@ -15,9 +15,16 @@ cargo build --locked --release
 ./target/release/termtastic-mc --tcp HOST:PORT
 ```
 
-Run without arguments for `127.0.0.1:5000`. Use `--probe [HOST:PORT]` to check that the companion responds without sending a radio message. Use Tab and Shift+Tab to switch screens, the arrow keys and Enter to open a chat, and Ctrl+C to quit. Inside a chat, Shift+Enter inserts a newline and F5 opens the emoji picker. A message marked `submitted` was accepted by the companion. Channel broadcasts do not receive per-recipient delivery confirmations. A matching MeshCore receipt can mark a direct message `delivered`.
+Run without arguments for `127.0.0.1:5000`. Use `--probe [HOST:PORT]` to check that the companion responds without sending a radio message. Use Tab and Shift+Tab to switch screens, the arrow keys and Enter to open a chat, and Ctrl+C to quit. Inside a chat, Shift+Enter inserts a newline and F5 opens the emoji picker. **Accepted by radio** means the companion accepted the message. **Repeat heard** means the radio observed a matching rebroadcast of a channel message. **Recipient acknowledged** means a direct message received a matching MeshCore receipt.
 
 The Connection screen can save companion endpoints and discover USB serial ports, MeshCore Bluetooth peripherals, and TCP services advertising `_meshcore._tcp`. Pair Bluetooth devices through your desktop first if they require a PIN. Replies and reactions are linked in the local UI and sent as plain quoted text so other MeshCore clients can read them.
+
+## Mesh participation
+
+- In the terminal, open **Settings → App → General** to enable **Advert on radio connect** or **Hourly zero-hop advert**. Both start off. In the browser, the same options are under **Settings → Automatic adverts**. The startup option waits for a radio connection and uses a 15-minute cooldown across reconnects while the app is running. The hourly option runs every 55–65 minutes while connected.
+- Use **Settings → MeshCore → Identity** in the terminal or **Settings → Identity** in the browser to send a zero-hop or flood advert manually. A zero-hop advert reaches nearby nodes directly. A flood advert can propagate through repeaters. Adverts use the companion’s current location policy.
+- If a DM times out, select it and press **F7** in the terminal, or choose **Reset path and retry** on its browser message. This clears the companion’s saved path and sends one retry while the original send is still tracked. A missing acknowledgement leaves delivery uncertain, so the retry can produce a duplicate.
+- The **Nodes** screens show active LoRa parameters and let you filter to repeaters. Use `$repeater` in the terminal and **Repeaters** in the browser. Last heard, RSSI, and SNR appear where the radio reports them. The AIO bridge can match received repeats even when the companion filters duplicate channel messages.
 
 ## Manage channels
 

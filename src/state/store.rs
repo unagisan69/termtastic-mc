@@ -961,6 +961,17 @@ impl Store {
 
                 false
             }),
+            StateAction::MeshCoreDelivery { packet_id, status } => self.state_tx.send_if_modified(|state| {
+                let Some(message) = state
+                    .packets_id_map
+                    .get(&packet_id)
+                    .and_then(|id| state.messages.get_mut(id))
+                else {
+                    return false;
+                };
+                message.delivery_state = Some(status);
+                true
+            }),
             StateAction::MessageDeliveredToMesh { packet_id } => self.state_tx.send_if_modified(|state| {
                 let Some(message_id) = state.packets_id_map.get(&packet_id) else {
                     return false;

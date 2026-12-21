@@ -26,11 +26,19 @@ pub struct Channel {
 
 pub struct Contact {
     pub key: [u8; 32],
+    pub kind: u8,
     pub name: String,
     pub path: u8,
     pub last_seen: u32,
     pub latitude: i32,
     pub longitude: i32,
+}
+
+pub struct SendReceipt {
+    pub timestamp: u32,
+    pub token: Option<[u8; 4]>,
+    pub flood: Option<bool>,
+    pub ack_timeout: Duration,
 }
 
 pub struct Message {
@@ -313,7 +321,20 @@ impl Companion {
         self.pushes.drain(..)
     }
 
-    pub fn send(&mut self, destination: &Destination, text: &str) -> Result<Option<[u8; 4]>> {
+    pub fn advert(&mut self, flood: bool) -> Result<()> {
+        let command = [0x07, u8::from(flood)];
+        self.request(if flood { &command } else { &command[..1] }, &[0x00])?;
+        Ok(())
+    }
+
+    pub fn reset_path(&mut self, key: &[u8; 32]) -> Result<()> {
+        let mut command = vec![0x0d];
+        command.extend_from_slice(key);
+        self.request(&command, &[0x00])?;
+        Ok(())
+    }
+
+    pub fn send(&mut self, destination: &Destination, text: &str) -> Result<SendReceipt> {
         ensure!(!text.trim().is_empty(), "Enter a message first");
         ensure!(text.len() <= MAX_TEXT, "Message exceeds {MAX_TEXT} UTF-8 bytes");
         ensure!(!text.contains('\0'), "Message contains a NUL byte");
@@ -329,7 +350,17 @@ impl Companion {
         }
         command.extend(text.as_bytes());
         let reply = self.request(&command, &[0x00, 0x06])?;
-        Ok(reply.get(2..6).and_then(|token| token.try_into().ok()))
+        Ok(SendReceipt {
+            timestamp,
+            token: reply.get(2..6).and_then(|token| token.try_into().ok()),
+            flood: (reply[0] == 0x06).then(|| reply.get(1).copied().unwrap_or(0) == 1),
+            ack_timeout: reply
+                .get(6..10)
+                .and_then(|bytes| bytes.try_into().ok())
+                .map(u32::from_le_bytes)
+                .map(|ms| Duration::from_millis(u64::from(ms).clamp(5_000, 90_000)))
+                .unwrap_or(Duration::from_secs(30)),
+        })
     }
 
     pub fn next_message(&mut self) -> Result<Option<Message>> {
@@ -386,6 +417,7 @@ pub fn parse_contact(frame: &[u8]) -> Result<Contact> {
     ensure!(frame.len() >= 148, "Truncated MeshCore contact");
     Ok(Contact {
         key: frame[1..33].try_into()?,
+        kind: frame[33],
         name: clean_text(&frame[100..132]),
         path: frame[35],
         last_seen: u32::from_le_bytes(frame[132..136].try_into()?),

@@ -180,6 +180,7 @@ impl TryFrom<(&protobufs::PortNum, &Vec<u8>)> for DecodedMeshPacketApp {
 #[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub enum MeshtasticEvent {
+    MeshCoreAdvertSignal { node_key: u32, snr: f32, rssi: i32 },
     ConnectionError(String),
     Disconnected,
     IncomingRadioPacket(Box<from_radio::PayloadVariant>),
@@ -255,9 +256,9 @@ pub enum CommandToMeshtastic {
         my_node_num: u32,
     },
     BroadcastNodeInfo {
-        channel_id: u32,
-        user: meshtastic::protobufs::User,
+        flood: bool,
     },
+    RetryMeshCoreMessage(u32),
     SaveMeshCoreRadio(crate::meshcore::companion::RadioParameters),
     ChangeMeshCoreChannel(crate::meshcore::companion::ChannelChange),
     WebControl(

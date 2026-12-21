@@ -62,7 +62,8 @@ pub async fn run(
         data_dir.clone(),
     );
 
-    let (meshcore_service, meshtastic_command_tx, meshtastic_event_rx) = MeshCoreService::new(state_action_tx.clone());
+    let (meshcore_service, meshtastic_command_tx, meshtastic_event_rx) =
+        MeshCoreService::new(state_action_tx.clone(), state_rx.clone());
 
     let config_service = ConfigService::new(
         ui_action_rx.resubscribe(),

@@ -34,6 +34,13 @@ async function loadSettings() {
   if ($('web-settings') && (signature === settingsSignature || $('web-settings').contains(document.activeElement))) return;
   settingsSignature = signature;
   const box = element('div'); box.id = 'web-settings';
+  const adverts = settingsForm('Automatic adverts', 'Save advert preferences', () =>
+    api('/api/settings/adverts', {connect: connect.checked, hourly: hourly.checked}));
+  const connect = settingsField(adverts.form, 'Zero-hop advert on radio connect', '', {type: 'checkbox', checked: data.advert_connect});
+  const hourly = settingsField(adverts.form, 'Hourly zero-hop advert', '', {type: 'checkbox', checked: data.advert_hourly});
+  adverts.form.append(adverts.actions, adverts.status);
+  box.append(adverts.form);
+
   if (!data.online) {
     box.append(element('p', 'empty', 'Connect to the companion to change settings.'));
     $('content').replaceChildren(box); return;
@@ -41,17 +48,19 @@ async function loadSettings() {
 
   const identity = settingsForm('Identity', 'Save name', () => api('/api/settings/name', {name: name.value}));
   const name = settingsField(identity.form, 'Node name', data.name || '', {maxLength: 31, required: true});
-  const announce = element('button', 'plain', 'Announce this node'); announce.type = 'button';
-  announce.onclick = async () => {
-    announce.disabled = true;
-    try { await api('/api/settings/announce', {}); identity.status.textContent = 'Announcement sent'; }
-    catch (error) { identity.status.textContent = error.message; }
-    finally { announce.disabled = false; }
-  };
-  identity.actions.append(announce);
+  for (const [label, flood] of [['Send zero-hop advert', false], ['Send flood advert', true]]) {
+    const announce = element('button', 'plain', label); announce.type = 'button';
+    announce.onclick = async () => {
+      if (flood && !confirm('Send an advert through mesh repeaters?')) return;
+      announce.disabled = true;
+      try { await api('/api/settings/announce', {flood}); identity.status.textContent = 'Advert accepted by radio'; }
+      catch (error) { identity.status.textContent = error.message; }
+      finally { announce.disabled = false; }
+    };
+    identity.actions.append(announce);
+  }
   identity.form.append(identity.actions, identity.status);
   box.append(identity.form);
-
   if (data.radio) {
     const fields = {};
     const radio = settingsForm('Radio', 'Apply radio settings', () => api('/api/settings/radio',

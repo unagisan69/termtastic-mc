@@ -2,6 +2,7 @@
 """Start a local MeshCore TCP companion from an existing meshcore-uconsole setup."""
 
 import argparse
+from contextvars import ContextVar
 import fcntl
 import hashlib
 import importlib.machinery
@@ -14,6 +15,7 @@ import sqlite3
 import sys
 import tempfile
 import threading
+import time
 
 RADIO_SETTINGS = (
     "bus_id", "cs_id", "cs_pin", "gpio_chip", "reset_pin", "busy_pin", "irq_pin",
@@ -39,6 +41,70 @@ def install_channel_clear_handler(bridge):
         companion.set_channel = set_or_clear
 
     bridge._wire_channel_persistence = wire_channels
+
+
+def install_radio_observation_handler(bridge):
+    """Report received repeats suppressed by openHop's duplicate filter."""
+    wire_rx = bridge._wire_rx_log_push
+
+    def wire_radio(companion, server, log):
+        wire_rx(companion, server, log)
+        dispatcher = getattr(getattr(companion, "node", None), "dispatcher", None)
+        send_packet = getattr(companion, "_send_packet", None)
+        enqueue = getattr(server, "_enqueue_frame", None)
+        if not dispatcher or not send_packet or not enqueue or not hasattr(dispatcher, "add_raw_packet_subscriber"):
+            log.info("Radio observation unavailable with this companion version")
+            return
+
+        channel_send = ContextVar("termtastic_channel_send", default=None)
+        recent = {}
+        send_text = companion.send_channel_message
+
+        async def observe_send_text(slot, text, timestamp=None, **kwargs):
+            token = channel_send.set((slot, timestamp, text) if timestamp is not None else None)
+            try:
+                return await send_text(slot, text, timestamp=timestamp, **kwargs)
+            finally:
+                channel_send.reset(token)
+
+        async def observe_send_packet(packet, *args, **kwargs):
+            key = channel_send.get()
+            if key is None or packet.get_payload_type() != 5:
+                return await send_packet(packet, *args, **kwargs)
+            payload = bytes(packet.get_payload())
+            now = time.monotonic()
+            for old in [item for item, (_, started) in recent.items() if now - started >= 300]:
+                del recent[old]
+            if len(recent) >= 128:
+                recent.pop(next(iter(recent)))
+            entry = key, now
+            recent[payload] = entry
+            accepted = False
+            try:
+                accepted = await send_packet(packet, *args, **kwargs)
+                return accepted
+            finally:
+                if not accepted and recent.get(payload) == entry:
+                    recent.pop(payload, None)
+
+        async def observe_receive(packet, _raw, _analysis):
+            payload = bytes(packet.get_payload())
+            packet_type = packet.get_payload_type()
+            hops = packet.get_path_hash_count()
+            if packet_type == 5 and packet.is_route_flood() and hops and (entry := recent.pop(payload, None)):
+                (slot, timestamp, text), started = entry
+                if time.monotonic() - started < 300:
+                    enqueue(b"\xf0TMC\x01" + bytes([slot]) + timestamp.to_bytes(4, "little") + text.encode())
+            elif packet_type == 4 and not hops and len(payload) >= 32:
+                snr = max(-128, min(127, round((packet.get_snr() or 0) * 4)))
+                rssi = max(-128, min(127, round(packet.rssi or 0)))
+                enqueue(b"\xf0TMC\x02" + payload[:32] + bytes([snr & 255, rssi & 255]))
+
+        companion.send_channel_message = observe_send_text
+        companion._send_packet = observe_send_packet
+        dispatcher.add_raw_packet_subscriber(observe_receive)
+
+    bridge._wire_rx_log_push = wire_radio
 
 
 def main():
@@ -99,6 +165,7 @@ def main():
     sys.modules[loader.name] = bridge
     loader.exec_module(bridge)
     install_channel_clear_handler(bridge)
+    install_radio_observation_handler(bridge)
 
     os.umask(0o077)
     root = (state / "termtastic-mc/bridge").resolve()

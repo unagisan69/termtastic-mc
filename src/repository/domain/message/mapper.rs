@@ -68,6 +68,12 @@ impl TryFrom<i32> for DeliveryState {
             3 => Ok(Self::DeliveryProofFailed),
             4 => Ok(Self::DeliveredToMesh),
             5 => Ok(Self::AcceptedByCompanion),
+            6 => Ok(Self::MeshCoreUnconfirmed),
+            7 => Ok(Self::MeshCoreRetried),
+            8 => Ok(Self::MeshCoreRepeatHeard),
+            9 => Ok(Self::MeshCoreRetryUnconfirmed),
+            10 => Ok(Self::MeshCoreUnconfirmedDirect),
+            11 => Ok(Self::MeshCoreUnconfirmedFlood),
             32.. => Ok(Self::RoutingError(routing::Error::try_from(value - 32)?)),
             _ => Err(anyhow::anyhow!("invalid DeliveryState")),
         }
@@ -83,6 +89,12 @@ impl From<DeliveryState> for i32 {
             DeliveryState::DeliveryProofFailed => 3,
             DeliveryState::DeliveredToMesh => 4,
             DeliveryState::AcceptedByCompanion => 5,
+            DeliveryState::MeshCoreUnconfirmed => 6,
+            DeliveryState::MeshCoreRetried => 7,
+            DeliveryState::MeshCoreRepeatHeard => 8,
+            DeliveryState::MeshCoreRetryUnconfirmed => 9,
+            DeliveryState::MeshCoreUnconfirmedDirect => 10,
+            DeliveryState::MeshCoreUnconfirmedFlood => 11,
             DeliveryState::RoutingError(e) => e as i32 + 32,
         }
     }

@@ -47,12 +47,26 @@ fn build_forms() -> HashMap<FormId, Vec<FormItem>> {
 
     forms.insert(
         FormId::AppGeneral,
-        Vec::from([FormItem::new(
-            FormItemKey::Simple(name_of!(disable_update_check in AppGeneralConfig)),
-            "Disable update check",
-            Some("Disables periodic checks for a new application version."),
-            FormItemKind::Switch,
-        )]),
+        Vec::from([
+            FormItem::new(
+                FormItemKey::Simple(name_of!(disable_update_check in AppGeneralConfig)),
+                "Disable update check",
+                Some("Disables periodic checks for a new application version."),
+                FormItemKind::Switch,
+            ),
+            FormItem::new(
+                FormItemKey::Simple(name_of!(meshcore_connect_advert in AppGeneralConfig)),
+                "Advert on radio connect",
+                Some("Send a zero-hop advert when the radio connects."),
+                FormItemKind::Switch,
+            ),
+            FormItem::new(
+                FormItemKey::Simple(name_of!(meshcore_hourly_advert in AppGeneralConfig)),
+                "Hourly zero-hop advert",
+                Some("Advertise approximately once an hour while connected."),
+                FormItemKind::Switch,
+            ),
+        ]),
     );
 
     forms.insert(
@@ -381,9 +395,16 @@ fn build_forms() -> HashMap<FormId, Vec<FormItem>> {
             }),
             FormItem::new(
                 FormItemKey::None,
-                "Send MeshCore advert",
-                None,
-                FormItemKind::Action(UiAction::NodeInfoBroadcast),
+                "Send zero-hop advert",
+                Some("Announce to nodes in direct radio range."),
+                FormItemKind::Action(UiAction::NodeInfoBroadcast { flood: false }),
+            )
+            .with_formatter(|_| "<Send>".to_owned()),
+            FormItem::new(
+                FormItemKey::None,
+                "Send flood advert",
+                Some("Announce through repeaters."),
+                FormItemKind::Action(UiAction::NodeInfoBroadcast { flood: true }),
             )
             .with_formatter(|_| "<Send>".to_owned()),
         ]),

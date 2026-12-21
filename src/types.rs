@@ -69,6 +69,8 @@ pub struct AppUiConfig {
 #[serde(default)]
 pub struct AppGeneralConfig {
     pub disable_update_check: bool,
+    pub meshcore_connect_advert: bool,
+    pub meshcore_hourly_advert: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -112,7 +114,10 @@ pub enum UiAction {
     NodeToggleMuted {
         node_key: u32,
     },
-    NodeInfoBroadcast,
+    NodeInfoBroadcast {
+        flood: bool,
+    },
+    RetryMeshCoreMessage(Chat, Uuid),
     RequestNodeTelemetry {
         node_key: u32,
     },
@@ -597,7 +602,16 @@ impl Node {
             .unwrap_or("UNKNOWN".to_owned())
     }
 
+    pub fn is_meshcore_repeater(&self) -> bool {
+        self.user
+            .as_ref()
+            .is_some_and(|user| user.role == config::device_config::Role::Router as i32)
+    }
+
     pub fn role(&self) -> String {
+        if self.is_meshcore_repeater() {
+            return "Repeater".to_owned();
+        }
         self.user
             .as_ref()
             .and_then(|u| config::device_config::Role::try_from(u.role).ok())
@@ -1046,11 +1060,26 @@ impl
 pub enum DeliveryState {
     Sending,
     AcceptedByCompanion,
+    MeshCoreUnconfirmed,
+    MeshCoreUnconfirmedDirect,
+    MeshCoreUnconfirmedFlood,
+    MeshCoreRetried,
+    MeshCoreRetryUnconfirmed,
+    MeshCoreRepeatHeard,
     DeliveredToRecipient,
     DeliveredToRecipientProven,
     DeliveryProofFailed,
     DeliveredToMesh,
     RoutingError(routing::Error),
+}
+
+impl DeliveryState {
+    pub fn meshcore_can_retry(&self) -> bool {
+        matches!(
+            self,
+            Self::MeshCoreUnconfirmed | Self::MeshCoreUnconfirmedDirect | Self::MeshCoreUnconfirmedFlood
+        )
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Default)]

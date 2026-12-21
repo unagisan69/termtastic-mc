@@ -4,13 +4,14 @@
 
 use std::{
     collections::HashMap,
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 
 use anyhow::{Context, Result, ensure};
 use meshtastic::protobufs::{self as proto, from_radio::PayloadVariant, mesh_packet};
 use tokio::{
-    sync::{broadcast, mpsc},
+    sync::{broadcast, mpsc, watch},
     task::JoinHandle,
 };
 use tokio_graceful_shutdown::SubsystemHandle;
@@ -20,7 +21,7 @@ use crate::{
         companion::{Companion, Contact, Destination, parse_contact},
         transport::Transport,
     },
-    state::StateAction,
+    state::{State, StateAction},
     types::{DeliveryState, MeshPacketLogRecord, Message, TracerouteItem},
 };
 
@@ -28,9 +29,33 @@ use super::types::{CommandToMeshtastic as Command, MeshtasticEvent as Event, Tex
 
 const BROADCAST: u32 = u32::MAX;
 const POLL_INTERVAL: Duration = Duration::from_millis(750);
+const ADVERT_COOLDOWN: Duration = Duration::from_secs(15 * 60);
+const FLOOD_COOLDOWN: Duration = Duration::from_secs(60);
+const TRACK_SEND_FOR: Duration = Duration::from_secs(300);
+type AdvertHistory = Arc<Mutex<HashMap<u32, Instant>>>;
+
+struct PendingDirect {
+    packet_id: u32,
+    recipient: u32,
+    wire_text: String,
+    sent: Instant,
+    timeout: Duration,
+    unconfirmed: bool,
+    may_retry: bool,
+    flood: Option<bool>,
+}
+
+struct PendingChannel {
+    packet_id: u32,
+    slot: u8,
+    timestamp: u32,
+    text: String,
+    sent: Instant,
+}
 
 pub struct MeshCoreService {
     commands: mpsc::UnboundedReceiver<Command>,
+    state: watch::Receiver<State>,
     events: broadcast::Sender<Event>,
     actions: mpsc::UnboundedSender<StateAction>,
 }
@@ -38,12 +63,14 @@ pub struct MeshCoreService {
 impl MeshCoreService {
     pub fn new(
         actions: mpsc::UnboundedSender<StateAction>,
+        state: watch::Receiver<State>,
     ) -> (Self, mpsc::UnboundedSender<Command>, broadcast::Receiver<Event>) {
         let (command_tx, commands) = mpsc::unbounded_channel();
         let (events, event_rx) = broadcast::channel(2048);
         (
             Self {
                 commands,
+                state,
                 events,
                 actions,
             },
@@ -53,6 +80,7 @@ impl MeshCoreService {
     }
 
     pub async fn run(mut self, subsys: &mut SubsystemHandle) -> Result<()> {
+        let advert_history = Arc::new(Mutex::new(HashMap::new()));
         let mut worker: Option<(std::sync::mpsc::Sender<Command>, JoinHandle<()>)> = None;
         loop {
             let command = tokio::select! {
@@ -67,9 +95,12 @@ impl MeshCoreService {
                     let (sender, commands) = std::sync::mpsc::channel();
                     let events = self.events.clone();
                     let actions = self.actions.clone();
+                    let state = self.state.clone();
+                    let advert_history = Arc::clone(&advert_history);
                     let handle = tokio::task::spawn_blocking(move || {
-                        let result =
-                            connect(command).and_then(|companion| run_session(companion, commands, &events, actions));
+                        let result = connect(command).and_then(|companion| {
+                            run_session(companion, commands, &events, actions, state, advert_history)
+                        });
                         if let Err(error) = result {
                             let _ = events.send(Event::ConnectionError(format!("{error:#}")));
                         }
@@ -123,6 +154,8 @@ fn run_session(
     commands: std::sync::mpsc::Receiver<Command>,
     events: &broadcast::Sender<Event>,
     actions: mpsc::UnboundedSender<StateAction>,
+    state: watch::Receiver<State>,
+    advert_history: AdvertHistory,
 ) -> Result<()> {
     let contacts = companion.contacts()?;
     let channels = companion.channels()?;
@@ -151,6 +184,10 @@ fn run_session(
         actions,
         contacts: HashMap::new(),
         acknowledgments: HashMap::new(),
+        pending_channels: Vec::new(),
+        advert_signals: HashMap::new(),
+        advert_history,
+        last_flood: None,
         traces: HashMap::new(),
         channels: HashMap::new(),
         own_id,
@@ -166,10 +203,23 @@ fn run_session(
     session.replace_channels(channels)?;
     radio_event(events, PayloadVariant::ConfigCompleteId(0));
 
+    if state.borrow().app_general_config.meshcore_connect_advert {
+        session.auto_advert();
+    }
+    let mut hourly_due = None;
     let mut poll_at = Instant::now();
     let mut battery_at = Instant::now() + Duration::from_secs(60);
     loop {
         use std::sync::mpsc::RecvTimeoutError;
+        if state.borrow().app_general_config.meshcore_hourly_advert {
+            let due = hourly_due.get_or_insert_with(next_hourly_advert);
+            if Instant::now() >= *due {
+                session.auto_advert();
+                *due = next_hourly_advert();
+            }
+        } else {
+            hourly_due = None;
+        }
         match commands.recv_timeout(poll_at.saturating_duration_since(Instant::now())) {
             Ok(command) => session.handle(command),
             Err(RecvTimeoutError::Disconnected) => return Ok(()),
@@ -178,6 +228,10 @@ fn run_session(
                 if let Some(message) = message {
                     let (from, to, channel) = match message.destination {
                         Destination::Channel(index) => {
+                            if session.heard_repeat(index, &message) {
+                                poll_at = Instant::now();
+                                continue;
+                            }
                             let Some(channel) = session.channels.get(&index).copied() else {
                                 tracing::warn!(index, "Ignoring message from unknown MeshCore channel slot");
                                 continue;
@@ -215,7 +269,11 @@ struct Session<'a> {
     actions: mpsc::UnboundedSender<StateAction>,
     contacts: HashMap<u32, [u8; 32]>,
     channels: HashMap<u8, u32>,
-    acknowledgments: HashMap<[u8; 4], (u32, Instant)>,
+    acknowledgments: HashMap<[u8; 4], PendingDirect>,
+    pending_channels: Vec<PendingChannel>,
+    advert_signals: HashMap<u32, ([u8; 32], i8, i8, Instant)>,
+    advert_history: AdvertHistory,
+    last_flood: Option<Instant>,
     traces: HashMap<[u8; 6], (u32, Instant)>,
     own_id: u32,
 }
@@ -325,17 +383,35 @@ impl Session<'_> {
             "MeshCore contact identity collision"
         );
         self.contacts.insert(id, contact.key);
-        radio_event(
-            self.events,
-            PayloadVariant::NodeInfo(node_info(
-                contact.key,
-                &contact.name,
-                contact.last_seen,
-                contact.latitude,
-                contact.longitude,
-                (contact.path != 0xff).then_some(u32::from(contact.path & 0x3f)),
-            )),
+        let mut node = node_info(
+            contact.key,
+            &contact.name,
+            contact.last_seen,
+            contact.latitude,
+            contact.longitude,
+            (contact.path != 0xff).then_some(u32::from(contact.path & 0x3f)),
         );
+        if let Some(user) = &mut node.user {
+            user.role = match contact.kind {
+                2 => proto::config::device_config::Role::Router as i32,
+                4 => proto::config::device_config::Role::Sensor as i32,
+                _ => proto::config::device_config::Role::Client as i32,
+            };
+        }
+        if let Some((key, snr, rssi, received)) = self.advert_signals.remove(&id)
+            && key == contact.key
+            && received.elapsed() < Duration::from_secs(5)
+        {
+            node.snr = f32::from(snr) / 4.0;
+            radio_event(self.events, PayloadVariant::NodeInfo(node));
+            let _ = self.events.send(Event::MeshCoreAdvertSignal {
+                node_key: id,
+                snr: f32::from(snr) / 4.0,
+                rssi: i32::from(rssi),
+            });
+        } else {
+            radio_event(self.events, PayloadVariant::NodeInfo(node));
+        }
         Ok(())
     }
 
@@ -393,16 +469,163 @@ impl Session<'_> {
                 (text, wire, reaction)
             }
         };
-        let acknowledgment = self.companion.send(&destination, &wire_text)?;
+        self.send_wire(destination, text, wire_text, reply, reaction, true)
+    }
+
+    fn send_wire(
+        &mut self,
+        destination: Destination,
+        text: String,
+        wire_text: String,
+        reply: Option<u32>,
+        reaction: bool,
+        may_retry: bool,
+    ) -> Result<()> {
+        let receipt = self.companion.send(&destination, &wire_text)?;
         let (to, channel) = match destination {
             Destination::Channel(index) => (BROADCAST, self.channels[&index]),
             Destination::Contact(key) => (node_id(&key), 0),
         };
-        let packet_id = self.message(self.own_id, to, channel, text, (0, 0, 0.0), reply, reaction);
-        if to != BROADCAST
-            && let Some(token) = acknowledgment
+        let packet_id = self.message(
+            self.own_id,
+            to,
+            channel,
+            text,
+            (receipt.timestamp, 0, 0.0),
+            reply,
+            reaction,
+        );
+        let sent = Instant::now();
+        match destination {
+            Destination::Channel(slot) => {
+                if self.pending_channels.len() >= 128 {
+                    self.pending_channels.remove(0);
+                }
+                self.pending_channels.push(PendingChannel {
+                    packet_id,
+                    slot,
+                    timestamp: receipt.timestamp,
+                    text: wire_text,
+                    sent,
+                });
+            }
+            Destination::Contact(_) => {
+                if let Some(token) = receipt.token {
+                    self.acknowledgments.insert(
+                        token,
+                        PendingDirect {
+                            packet_id,
+                            recipient: to,
+                            wire_text,
+                            sent,
+                            timeout: receipt.ack_timeout,
+                            unconfirmed: false,
+                            may_retry,
+                            flood: receipt.flood,
+                        },
+                    );
+                }
+                tracing::debug!(packet_id, recipient = to, flood = ?receipt.flood, "MeshCore direct send accepted");
+            }
+        }
+        Ok(())
+    }
+
+    fn update_delivery(&self, packet_id: u32, status: DeliveryState) {
+        let _ = self.actions.send(StateAction::MeshCoreDelivery { packet_id, status });
+    }
+
+    fn heard_repeat(&mut self, slot: u8, message: &crate::meshcore::companion::Message) -> bool {
+        if message.hops == 0xff || message.hops & 0x3f == 0 {
+            return false;
+        }
+        let Some(text) = message
+            .text
+            .strip_prefix(&self.companion.name)
+            .and_then(|tail| tail.strip_prefix(": "))
+        else {
+            return false;
+        };
+        let Some(index) = self.pending_channels.iter().position(|pending| {
+            pending.slot == slot
+                && pending.timestamp == message.timestamp
+                && pending.sent.elapsed() < TRACK_SEND_FOR
+                && pending.text == text
+        }) else {
+            return false;
+        };
+        // Keep the matching entry to suppress further copies of the same echo.
+        self.update_delivery(
+            self.pending_channels[index].packet_id,
+            DeliveryState::MeshCoreRepeatHeard,
+        );
+        true
+    }
+
+    fn retry_direct(&mut self, packet_id: u32) -> Result<()> {
+        let (token, pending) = self
+            .acknowledgments
+            .iter()
+            .find(|(_, pending)| pending.packet_id == packet_id)
+            .context("This message has no retryable route in the current radio session")?;
+        ensure!(
+            pending.unconfirmed && pending.may_retry && pending.sent.elapsed() < TRACK_SEND_FOR,
+            "You can reset the route once after the original acknowledgement times out"
+        );
+        let key = *self
+            .contacts
+            .get(&pending.recipient)
+            .context("Contact is unavailable")?;
+        let wire_text = pending.wire_text.clone();
+        let token = *token;
+        self.companion.reset_path(&key)?;
+        self.send_wire(
+            Destination::Contact(prefix(&key)),
+            wire_text.clone(),
+            wire_text,
+            None,
+            false,
+            false,
+        )?;
+        if self
+            .acknowledgments
+            .get(&token)
+            .is_some_and(|pending| pending.packet_id == packet_id)
         {
-            self.acknowledgments.insert(token, (packet_id, Instant::now()));
+            self.acknowledgments.remove(&token);
+        }
+        self.update_delivery(packet_id, DeliveryState::MeshCoreRetried);
+        Ok(())
+    }
+
+    fn auto_advert(&mut self) {
+        let Ok(mut history) = self.advert_history.lock() else {
+            return;
+        };
+        history.retain(|_, time| time.elapsed() < ADVERT_COOLDOWN);
+        if history.contains_key(&self.own_id) {
+            return;
+        }
+        history.insert(self.own_id, Instant::now());
+        drop(history);
+        if let Err(error) = self.companion.advert(false) {
+            tracing::warn!(%error, "Automatic zero-hop advert rejected");
+        }
+    }
+
+    fn manual_advert(&mut self, flood: bool) -> Result<()> {
+        if flood {
+            ensure!(
+                self.last_flood.is_none_or(|last| last.elapsed() >= FLOOD_COOLDOWN),
+                "Wait one minute between flood adverts"
+            );
+        }
+        self.companion.advert(flood)?;
+        if flood {
+            self.last_flood = Some(Instant::now());
+        }
+        if let Ok(mut history) = self.advert_history.lock() {
+            history.insert(self.own_id, Instant::now());
         }
         Ok(())
     }
@@ -508,7 +731,11 @@ impl Session<'_> {
     fn handle_pushes(&mut self) {
         let pushes: Vec<_> = self.companion.take_pushes().collect();
         self.acknowledgments
-            .retain(|_, (_, sent)| sent.elapsed() < Duration::from_secs(300));
+            .retain(|_, pending| pending.sent.elapsed() < TRACK_SEND_FOR);
+        self.pending_channels
+            .retain(|pending| pending.sent.elapsed() < TRACK_SEND_FOR);
+        self.advert_signals
+            .retain(|_, (_, _, _, time)| time.elapsed() < Duration::from_secs(5));
         self.traces
             .retain(|_, (_, sent)| sent.elapsed() < Duration::from_secs(30));
         for frame in pushes {
@@ -534,6 +761,26 @@ impl Session<'_> {
                         ))));
                     let _ = self.actions.send(StateAction::RxIndicatorTrigger);
                 }
+                0xf0 if frame.get(1..4) == Some(b"TMC") => match frame.get(4..) {
+                    Some([1, slot, a, b, c, d, text @ ..]) => {
+                        let timestamp = u32::from_le_bytes([*a, *b, *c, *d]);
+                        if let Some(pending) = self.pending_channels.iter().find(|pending| {
+                            pending.slot == *slot
+                                && pending.timestamp == timestamp
+                                && pending.text.as_bytes() == text
+                                && pending.sent.elapsed() < TRACK_SEND_FOR
+                        }) {
+                            self.update_delivery(pending.packet_id, DeliveryState::MeshCoreRepeatHeard);
+                        }
+                    }
+                    Some(data) if data.len() == 35 && data[0] == 2 => {
+                        let key: [u8; 32] = data[1..33].try_into().unwrap();
+                        let node_key = node_id(&prefix(&key));
+                        self.advert_signals
+                            .insert(node_key, (key, data[33] as i8, data[34] as i8, Instant::now()));
+                    }
+                    _ => {}
+                },
                 0x8b => {
                     if let Err(error) = self.receive_telemetry(&frame) {
                         tracing::debug!(%error, "Unable to decode MeshCore telemetry");
@@ -551,14 +798,28 @@ impl Session<'_> {
                 }
                 0x82 => {
                     if let Some(token) = frame.get(1..5).and_then(|bytes| <[u8; 4]>::try_from(bytes).ok())
-                        && let Some((packet_id, _)) = self.acknowledgments.remove(&token)
+                        && let Some(pending) = self.acknowledgments.remove(&token)
                     {
-                        let _ = self
-                            .actions
-                            .send(StateAction::MessageDeliveredToRecipient { packet_id });
+                        let _ = self.actions.send(StateAction::MessageDeliveredToRecipient {
+                            packet_id: pending.packet_id,
+                        });
                     }
                 }
                 _ => {}
+            }
+        }
+        for pending in self.acknowledgments.values_mut() {
+            if !pending.unconfirmed && pending.sent.elapsed() >= pending.timeout {
+                pending.unconfirmed = true;
+                let _ = self.actions.send(StateAction::MeshCoreDelivery {
+                    packet_id: pending.packet_id,
+                    status: match (pending.may_retry, pending.flood) {
+                        (false, _) => DeliveryState::MeshCoreRetryUnconfirmed,
+                        (true, Some(false)) => DeliveryState::MeshCoreUnconfirmedDirect,
+                        (true, Some(true)) => DeliveryState::MeshCoreUnconfirmedFlood,
+                        (true, None) => DeliveryState::MeshCoreUnconfirmed,
+                    },
+                });
             }
         }
     }
@@ -599,9 +860,13 @@ impl Session<'_> {
                 Ok(()) => Event::MessageAccepted,
                 Err(error) => Event::MessageRejected(error.to_string()),
             },
-            Command::BroadcastNodeInfo { .. } => match self.companion.request(&[0x07], &[0x00]) {
+            Command::BroadcastNodeInfo { flood } => match self.manual_advert(flood) {
                 Ok(_) => Event::NodeInfoBroadcastSent,
                 Err(error) => Event::NodeInfoBroadcastFailed(error.to_string()),
+            },
+            Command::RetryMeshCoreMessage(packet_id) => match self.retry_direct(packet_id) {
+                Ok(()) => Event::MessageAccepted,
+                Err(error) => Event::MessageRejected(error.to_string()),
             },
             Command::DeleteNode { node_num, .. } => {
                 let Some(key) = self.contacts.get(&node_num) else {
@@ -651,7 +916,8 @@ impl Session<'_> {
                         let _ = self.actions.send(StateAction::MeshCoreRadioSet(radio));
                         serde_json::json!({})
                     }),
-                    RadioControl::Announce => self.companion.request(&[0x07], &[0x00]).map(|_| serde_json::json!({})),
+                    RadioControl::Announce(flood) => self.manual_advert(flood).map(|()| serde_json::json!({})),
+                    RadioControl::Retry(packet_id) => self.retry_direct(packet_id).map(|()| serde_json::json!({})),
                 };
                 let _ = reply.try_send(result);
                 return;
@@ -791,6 +1057,10 @@ fn decode_lpp(mut data: &[u8]) -> proto::EnvironmentMetrics {
         data = tail;
     }
     metrics
+}
+
+fn next_hourly_advert() -> Instant {
+    Instant::now() + Duration::from_secs(rand::random_range(3300..=3900))
 }
 
 fn quoted_text(quote: &str, text: &str) -> String {

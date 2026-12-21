@@ -85,6 +85,10 @@ pub enum StateAction {
     MessageDeliveryProofFailed {
         packet_id: u32,
     },
+    MeshCoreDelivery {
+        packet_id: u32,
+        status: crate::types::DeliveryState,
+    },
     MessageDeliveredToMesh {
         packet_id: u32,
     },

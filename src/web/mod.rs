@@ -39,7 +39,8 @@ pub enum RadioControl {
     Send(Chat, String),
     Rename(String),
     Radio(RadioParameters),
-    Announce,
+    Announce(bool),
+    Retry(u32),
 }
 
 pub struct Listener {
@@ -283,7 +284,36 @@ impl Session {
                 ensure!(body["confirm"] == true, "Confirm that you want to leave the channel");
                 self.control(RadioControl::Channel(ChannelChange::Leave(id))).await
             }
-            "/api/settings/announce" => self.control(RadioControl::Announce).await,
+            "/api/settings/announce" => self.control(RadioControl::Announce(body["flood"] == true)).await,
+            "/api/settings/adverts" => {
+                let connect = body["connect"].as_bool().context("Missing startup advert preference")?;
+                let hourly = body["hourly"].as_bool().context("Missing hourly advert preference")?;
+                let mut config = self.state.borrow().app_general_config.clone();
+                config.meshcore_connect_advert = connect;
+                config.meshcore_hourly_advert = hourly;
+                self.actions
+                    .send(StateAction::AppGeneralConfigSet(config))
+                    .map_err(|_| anyhow!("Settings service closed"))?;
+                Ok(json!({}))
+            }
+            "/api/retry" => {
+                let packet_id = {
+                    let state = self.state.borrow();
+                    let chat = requested_chat(&body)?;
+                    let message = requested_message(&state, &body)?;
+                    ensure!(
+                        chat.is_direct()
+                            && state.my_node_key == Some(message.from)
+                            && message
+                                .delivery_state
+                                .as_ref()
+                                .is_some_and(DeliveryState::meshcore_can_retry),
+                        "Select an unacknowledged direct message"
+                    );
+                    message.packet_id
+                };
+                self.control(RadioControl::Retry(packet_id)).await
+            }
             "/api/settings/name" => {
                 let name = field(&body, "name")?.trim();
                 ensure!(

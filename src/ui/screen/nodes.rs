@@ -63,6 +63,10 @@ impl<'a> Nodes<'a> {
                 Span::from("show only offline nodes"),
             ]),
             Line::from(vec![
+                Span::from("$repeater   ").magenta(),
+                Span::from("show only MeshCore repeaters"),
+            ]),
+            Line::from(vec![
                 Span::from("$direct     ").magenta(),
                 Span::from("show only direct nodes"),
             ]),
@@ -304,7 +308,19 @@ impl<'a> Screen for Nodes<'a> {
 
         self.list_state.fix_selection(state.nodes_view.len());
 
-        let [list_area, filter_area] = Layout::vertical([Constraint::Fill(1), Constraint::Length(3)]).areas(area);
+        let [radio_area, list_area, filter_area] = Layout::vertical([
+            Constraint::Length(u16::from(state.meshcore_radio.is_some() && area.height > 6)),
+            Constraint::Fill(1),
+            Constraint::Length(3),
+        ])
+        .areas(area);
+        if let Some(radio) = &state.meshcore_radio {
+            Line::from(format!(
+                "{:.3} MHz  BW {} kHz  SF{}  CR 4/{}",
+                radio.frequency_mhz, radio.bandwidth_khz, radio.spreading_factor, radio.coding_rate
+            ))
+            .render(radio_area, frame.buffer_mut());
+        }
 
         let is_nodes_compact_mode = state.app_ui_config.nodes_compact_mode;
 

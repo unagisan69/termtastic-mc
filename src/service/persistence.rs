@@ -314,6 +314,7 @@ impl PersistenceService {
             | StateAction::MessageDeliveredToRecipientProven { packet_id }
             | StateAction::MessageDeliveryProofFailed { packet_id }
             | StateAction::MessageDeliveredToMesh { packet_id }
+            | StateAction::MeshCoreDelivery { packet_id, .. }
                 if is_db_loaded =>
             {
                 let Some(repository) = &self.repository else {
@@ -334,6 +335,7 @@ impl PersistenceService {
                             }
                             StateAction::MessageDeliveryProofFailed { .. } => DeliveryState::DeliveryProofFailed,
                             StateAction::MessageDeliveredToMesh { .. } => DeliveryState::DeliveredToMesh,
+                            StateAction::MeshCoreDelivery { status, .. } => status,
                             _ => unreachable!(),
                         },
                     )

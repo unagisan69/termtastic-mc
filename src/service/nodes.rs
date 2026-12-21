@@ -93,25 +93,10 @@ impl NodesService {
                         .meshtastic_command_tx
                         .send(CommandToMeshtastic::RequestTelemetry { node_num: node_key });
                 }
-                UiAction::NodeInfoBroadcast => {
-                    let my_node = state.get_my_node().expect("should be Some");
-
-                    let user = match my_node.try_into() {
-                        Ok(user) => user,
-                        Err(e) => {
-                            tracing::error!("NodeInfo broadcast failed: {:?}", e);
-
-                            let _ = self
-                                .state_action_tx
-                                .send(StateAction::Toast(Toast::error("NodeInfo broadcast failed")));
-
-                            return;
-                        }
-                    };
-
+                UiAction::NodeInfoBroadcast { flood } => {
                     let _ = self
                         .meshtastic_command_tx
-                        .send(CommandToMeshtastic::BroadcastNodeInfo { channel_id: 0, user });
+                        .send(CommandToMeshtastic::BroadcastNodeInfo { flood });
                 }
                 UiAction::NodeInfoPopupOpen { node_key } => {
                     let _ = self.state_action_tx.send(StateAction::NodeInfoKeySet { node_key });
@@ -183,17 +168,23 @@ impl NodesService {
             Ok(meshtastic_event) => match meshtastic_event {
                 MeshtasticEvent::IncomingRadioPacket(radio_packet) => self.handle_radio_packet(*radio_packet),
                 MeshtasticEvent::IncomingMeshPacket(mesh_packet) => self.handle_mesh_packet(*mesh_packet),
+                MeshtasticEvent::MeshCoreAdvertSignal { node_key, snr, rssi } => {
+                    let _ = self.state_action_tx.send(StateAction::NodeUpdateLastHeard {
+                        node_key,
+                        hops: 0,
+                        snr,
+                        rssi: Some(rssi),
+                    });
+                }
                 MeshtasticEvent::NodeInfoBroadcastSent => {
                     let _ = self
                         .state_action_tx
-                        .send(StateAction::Toast(Toast::success("NodeInfo broadcast sent")));
+                        .send(StateAction::Toast(Toast::success("Advert accepted by radio")));
                 }
                 MeshtasticEvent::NodeInfoBroadcastFailed(e) => {
                     tracing::error!("NodeInfo broadcast failed: {:?}", e);
 
-                    let _ = self
-                        .state_action_tx
-                        .send(StateAction::Toast(Toast::error("NodeInfo broadcast failed")));
+                    let _ = self.state_action_tx.send(StateAction::Toast(Toast::error(e)));
                 }
                 MeshtasticEvent::NodeRemoveAccepted => {
                     let _ = self
@@ -444,6 +435,9 @@ pub fn update_nodes_view(state: &mut State) {
                 return true;
             }
 
+            if filter.contains(&"$repeater") && !node.is_meshcore_repeater() {
+                return false;
+            }
             let online_token = if node.is_online() { "$online" } else { "$offline" };
 
             let traceroute_token = if state
@@ -469,7 +463,7 @@ pub fn update_nodes_view(state: &mut State) {
                 ""
             };
 
-            filter.iter().all(|token| {
+            filter.iter().filter(|token| **token != "$repeater").all(|token| {
                 node.fulltext.contains(token)
                     || online_token.contains(token)
                     || traceroute_token.contains(token)

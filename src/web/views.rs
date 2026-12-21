@@ -49,11 +49,14 @@ pub(super) fn snapshot(state: &State, selected: Option<Chat>) -> Value {
                     let status = match message.delivery_state.as_ref() {
                         Some(DeliveryState::Sending) => "sending",
                         Some(DeliveryState::AcceptedByCompanion) => "accepted",
-                        Some(
-                            DeliveryState::DeliveredToRecipient
-                            | DeliveryState::DeliveredToRecipientProven
-                            | DeliveryState::DeliveredToMesh,
-                        ) => "delivered",
+                        Some(DeliveryState::DeliveredToRecipient | DeliveryState::DeliveredToRecipientProven) => "delivered",
+                        Some(DeliveryState::MeshCoreRepeatHeard) => "repeated",
+                        Some(DeliveryState::MeshCoreUnconfirmed) => "unconfirmed",
+                        Some(DeliveryState::MeshCoreUnconfirmedDirect) => "unconfirmed-direct",
+                        Some(DeliveryState::MeshCoreUnconfirmedFlood) => "unconfirmed-flood",
+                        Some(DeliveryState::MeshCoreRetried) => "retried",
+                        Some(DeliveryState::MeshCoreRetryUnconfirmed) => "retry-unconfirmed",
+                        Some(DeliveryState::DeliveredToMesh) => "mesh-ack",
                         Some(DeliveryState::RoutingError(_) | DeliveryState::DeliveryProofFailed) => "failed",
                         None => "",
                     };
@@ -61,8 +64,10 @@ pub(super) fn snapshot(state: &State, selected: Option<Chat>) -> Value {
                     json!({
                         "id": message.id, "sender": sender,
                         "text": text, "timestamp": message.datetime.as_second(),
-                        "hops": message.hops, "outgoing": state.my_node_key == Some(message.from),
-                        "status": status
+                        "hops": (state.my_node_key != Some(message.from)).then_some(message.hops),
+                        "outgoing": state.my_node_key == Some(message.from), "status": status,
+                        "retryable": message.delivery_state.as_ref().is_some_and(DeliveryState::meshcore_can_retry) && selected.is_some_and(|chat| chat.is_direct())
+                            && jiff::Timestamp::now().as_second().saturating_sub(message.datetime.as_second()) < 300
                     })
                 })
         })
@@ -99,12 +104,14 @@ pub(super) fn nodes(state: &State) -> Value {
         .filter(|node| contact(state, node))
         .map(|node| {
             json!({
-                "public_key": node_key(node), "name": node.long_name(), "adv_type": 0,
+                "public_key": node_key(node), "name": node.long_name(),
+                "adv_type": if node.is_meshcore_repeater() { 2 } else { 0 },
+                "map_snr": node.rssi.map(|_| node.snr),
                 "map_rssi": node.rssi, "map_heard_at": node.last_heard.map(|time| time.as_second()),
             })
         })
         .collect();
-    json!({"nodes": nodes})
+    json!({"nodes": nodes, "radio": state.meshcore_radio})
 }
 
 pub(super) fn map(state: &State) -> Value {
@@ -123,7 +130,7 @@ pub(super) fn map(state: &State) -> Value {
             let [lat, lon] = coordinates(state.nodes_last_position.get(&node.key)?);
             let age = node.last_heard.map(|heard| (now - heard.as_second()).max(0));
             Some(json!({
-                "key": node_key(node), "name": node.long_name(), "type": 0,
+                "key": node_key(node), "name": node.long_name(), "type": if node.is_meshcore_repeater() { 2 } else { 0 },
                 "lat": lat, "lon": lon, "age": age, "stale": age.is_none_or(|age| age >= 86400),
                 "rssi": node.rssi,
             }))
@@ -141,6 +148,8 @@ pub(super) fn settings(state: &State) -> Value {
     json!({
         "name": state.my_node_key.map(|key| node_name(state, key)),
         "radio": state.meshcore_radio, "online": connected(state).is_ok(),
+        "advert_connect": state.app_general_config.meshcore_connect_advert,
+        "advert_hourly": state.app_general_config.meshcore_hourly_advert,
     })
 }
 

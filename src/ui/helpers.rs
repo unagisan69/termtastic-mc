@@ -509,10 +509,16 @@ pub fn last_heard_to_spans(node: &Node, my: bool) -> Vec<Span<'_>> {
 pub fn delivery_state_to_span<'a>(state: Option<&DeliveryState>) -> Span<'a> {
     match state {
         Some(DeliveryState::Sending) => Span::from("sending...").dark_gray(),
-        Some(DeliveryState::AcceptedByCompanion) => Span::from("submitted").cyan(),
-        Some(DeliveryState::DeliveredToRecipient) => Span::from("delivered").green(),
+        Some(DeliveryState::AcceptedByCompanion) => Span::from("radio accepted").cyan(),
+        Some(DeliveryState::DeliveredToRecipient) => Span::from("recipient ack").green(),
         Some(DeliveryState::DeliveredToRecipientProven) => Span::from("proven ✔").bold().green(),
         Some(DeliveryState::DeliveryProofFailed) => Span::from("invalid proof ✘").bold().red(),
+        Some(DeliveryState::MeshCoreRepeatHeard) => Span::from("repeat heard").green(),
+        Some(DeliveryState::MeshCoreUnconfirmed) => Span::from("no recipient ack").yellow(),
+        Some(DeliveryState::MeshCoreUnconfirmedDirect) => Span::from("no ack: path").yellow(),
+        Some(DeliveryState::MeshCoreUnconfirmedFlood) => Span::from("no ack: flood").yellow(),
+        Some(DeliveryState::MeshCoreRetryUnconfirmed) => Span::from("retry: no ack").yellow(),
+        Some(DeliveryState::MeshCoreRetried) => Span::from("retried").cyan(),
         Some(DeliveryState::DeliveredToMesh) => Span::from("ack").green(),
         Some(DeliveryState::RoutingError(e)) => Span::from(e.as_str_name()).red(),
         None => Span::default(),

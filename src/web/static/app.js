@@ -77,12 +77,29 @@ function drawMessages() {
       author.setAttribute('aria-label','Private message ' + message.sender);
       author.onclick = () => openSenderDM(message.id);
     }
-    const hops = message.hops == null ? '— hops' : message.hops + ' hops';
-    const stamp = element('span', 'message-stamp', time(message.timestamp) + ' · ' + hops);
-    stamp.title = message.outgoing ? 'Observed echo hops, not delivery confirmation' : 'Observed relay hops; — means route not recorded';
-    meta.append(author, stamp);
-    if (bad) meta.append(element('span', 'bad', message.status));
-    else if (message.outgoing && message.status) meta.append(element('span','message-stamp',message.status === 'delivered' ? 'Delivered' : message.status === 'sending' ? 'Sending…' : message.status === 'accepted' ? 'Accepted by radio' : message.status));
+    const hops = message.hops == null ? '' : ' · ' + message.hops + ' hops';
+    meta.append(author, element('span', 'message-stamp', time(message.timestamp) + hops));
+    const labels = {
+      accepted: 'Accepted by radio', sending: 'Sending…', repeated: 'Repeat heard',
+      delivered: 'Recipient acknowledged', unconfirmed: 'No recipient acknowledgement',
+      "unconfirmed-direct": "No acknowledgement via saved path", "unconfirmed-flood": "No acknowledgement via flood",
+      "retry-unconfirmed": "Retry unacknowledged", retried: 'Route reset and retried', 'mesh-ack': 'Mesh acknowledgement', failed: 'Send failed',
+    };
+    if (message.outgoing && message.status) {
+      meta.append(element('span', bad ? 'bad' : 'message-stamp', labels[message.status] || message.status));
+    }
+    if (message.retryable) {
+      const retry = element('button', 'plain', 'Reset path and retry');
+      retry.type = 'button';
+      retry.onclick = async () => {
+        if (!confirm('Reset the saved route and send this direct message again?')) return;
+        retry.disabled = true;
+        try { await api('/api/retry', {chat: selected, message: message.id}); await refresh(); }
+        catch (error) { $('notice').textContent = error.message; }
+        finally { retry.disabled = false; }
+      };
+      meta.append(retry);
+    }
     bubble.append(meta, line);
     return bubble;
   }));
@@ -145,7 +162,7 @@ function open(id) {
   refresh();
 }
 async function loadNodes() {
-  const {nodes} = await api('/api/nodes');
+  const {nodes, radio} = await api('/api/nodes');
   if (view !== 'nodes') return;
   if (!$('node-list')) {
     const search = element('input'), list = element('div');
@@ -154,10 +171,20 @@ async function loadNodes() {
     const sort = element('select'); sort.id='node-sort'; sort.setAttribute('aria-label','Sort nodes');
     for (const [value,label] of [['heard','Last heard'],['name','Name']]) { const option=element('option','',label); option.value=value; sort.append(option); }
     sort.onchange=()=>loadNodes().catch(error=>{$('notice').textContent=error.message;});
-    const bar=element('div','bar'); bar.append(search,sort);
+    const repeaters = element('button', 'plain', 'Repeaters'); repeaters.type = 'button';
+    repeaters.id = 'node-repeaters'; repeaters.setAttribute('aria-pressed', 'false');
+    repeaters.onclick = () => {
+      repeaters.setAttribute('aria-pressed', String(repeaters.getAttribute('aria-pressed') !== 'true'));
+      filterNodes();
+    };
+    const bar=element('div','bar'); bar.append(search,sort,repeaters);
+    const radioStatus = element('p', 'empty'); radioStatus.id = 'node-radio';
     search.oninput = () => filterNodes();
-    $('content').replaceChildren(bar, list);
+    $('content').replaceChildren(bar, radioStatus, list);
   }
+  $('node-radio').textContent = radio
+    ? `${radio.frequency_mhz} MHz · BW ${radio.bandwidth_khz} kHz · SF${radio.spreading_factor} · CR 4/${radio.coding_rate}`
+    : 'Radio parameters unavailable';
   const sort=$('node-sort').value;
   nodes.sort((a,b)=>Number(!!b.saved_password)-Number(!!a.saved_password) ||
     (sort==='type' ? (a.adv_type||0)-(b.adv_type||0) || (a.name||'').localeCompare(b.name||'') : sort==='name' ? (a.name||'').localeCompare(b.name||'') : (b.map_heard_at||0)-(a.map_heard_at||0)));
@@ -170,8 +197,10 @@ async function loadNodes() {
     button.type = 'button'; button.dataset.type=String(node.adv_type||0); button.dataset.key=node.public_key;
     const kind = {2: 'Repeater', 3: 'Room', 4: 'Sensor'}[node.adv_type] || '';
     const signal = node.map_rssi != null ? Math.round(node.map_rssi) + ' dBm' : '';
-    button.append(element('strong', '', node.name || node.public_key.slice(0, 8)), element('small', '', [kind, signal].filter(Boolean).join(' · ')),
+    const snr = node.map_snr != null ? node.map_snr + ' dB SNR' : '';
+    button.append(element('strong', '', node.name || node.public_key.slice(0, 8)), element('small', '', [kind, signal, snr].filter(Boolean).join(' · ')),
       element('small', '', node.map_heard_at ? 'Heard ' + time(node.map_heard_at) : node.public_key.slice(0, 16)));
+    button.disabled = node.adv_type === 2;
     button.onclick = async () => {
       try { open((await api('/api/dm', {key: node.public_key})).chat); }
       catch (error) { $('notice').textContent = error.message; }
@@ -183,7 +212,11 @@ async function loadNodes() {
 }
 function filterNodes() {
   const wanted = $('node-search').value.trim().toLowerCase();
-  for (const row of $('node-list').querySelectorAll('.node')) row.hidden = !(row.textContent+' '+row.dataset.key).toLowerCase().includes(wanted);
+  const repeaters = $('node-repeaters').getAttribute('aria-pressed') === 'true';
+  for (const row of $('node-list').querySelectorAll('.node')) {
+    row.hidden = (repeaters && row.dataset.type !== '2') ||
+      !(row.textContent + ' ' + row.dataset.key).toLowerCase().includes(wanted);
+  }
 }
 $('back').onclick = () => document.body.classList.remove('open');
 $('text').oninput = drawCount;
